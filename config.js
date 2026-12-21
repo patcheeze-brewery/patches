@@ -1,2 +1,1 @@
-// Google client ID untuk login. Ini bukan rahasia, tapi harus cocok dengan alamat web app-nya.
-window.PB_CONFIG={clientId:''};
+window.PB_CONFIG={clientId:'940934008609-m0uth8crnofd2euhlbtn7v8hfs6h29de.apps.googleusercontent.com'};
