@@ -1,0 +1,154 @@
+// Penyimpanan versi mandiri: login Google + folder "Patches' Brewery" di Google Drive pemilik.
+// Tiap device menulis file datanya sendiri (s.<device>.<bagian>), lalu semua file digabung: yang paling baru menang.
+const Cloud=(()=>{
+const CID=(window.PB_CONFIG||{}).clientId||'',SCOPE='https://www.googleapis.com/auth/drive.file';
+const API='https://www.googleapis.com/drive/v3/',UP='https://www.googleapis.com/upload/drive/v3/files';
+const ls={get(k){try{return localStorage.getItem('pbg-'+k)}catch{return null}},set(k,v){try{v==null?localStorage.removeItem('pbg-'+k):localStorage.setItem('pbg-'+k,v)}catch{}}};
+const ss={get(k){try{return sessionStorage.getItem('pbg-'+k)}catch{return null}},set(k,v){try{sessionStorage.setItem('pbg-'+k,v)}catch{}}};
+const wait=m=>new Promise(r=>setTimeout(r,m)),fail=(code,message)=>Object.assign(new Error(message),{code});
+
+/* ---------- login ---------- */
+const HOME=location.origin+location.pathname.replace(/index\.html$/,'');
+let tok=null;try{tok=JSON.parse(ls.get('tok'))}catch{}
+const live=()=>!!tok&&tok.exp>Date.now()+60000;
+function loginUrl(prompt){const state=crypto.randomUUID();ss.set('state',state);ss.set('hash',location.hash);
+  const p=new URLSearchParams({client_id:CID,redirect_uri:HOME,response_type:'token',scope:SCOPE,state});if(prompt)p.set('prompt',prompt);if(ls.get('mail')&&prompt!=='select_account')p.set('login_hint',ls.get('mail'));
+  return'https://accounts.google.com/o/oauth2/v2/auth?'+p}
+async function login(prompt){dispatchEvent(new Event('pagehide'));await wait(60);await saving.catch(()=>{});location.assign(loginUrl(prompt))}
+let note='';
+(function back(){const h=new URLSearchParams(location.hash.slice(1));if(!h.has('state'))return;const ok=h.get('state')===ss.get('state');ss.set('state','');ss.set('quiet',Date.now());
+  if(ok&&h.get('access_token')){if((h.get('scope')||'').split(' ').includes(SCOPE)){tok={a:h.get('access_token'),exp:Date.now()+(+h.get('expires_in')||3600)*1000};ls.set('tok',JSON.stringify(tok));ls.set('in','1')}else note='Please tick the Google Drive box on the Google screen, so the app has a place to save your notes.'}
+  else if(ok&&h.get('error')){ss.set('quiet',Date.now());if(!/interaction|login|consent|account_selection/.test(h.get('error')))note=h.get('error')==='access_denied'?'You closed the Google screen before finishing.':'Google could not sign you in ('+h.get('error')+').'}
+  history.replaceState(null,'',HOME+(ss.get('hash')||''))})();
+const quiet=()=>CID&&navigator.onLine&&!live()&&ls.get('in')&&Date.now()-(+ss.get('quiet')||0)>300000;
+
+/* ---------- simpanan di device ---------- */
+let dbp;const open=()=>dbp=dbp||new Promise((ok,no)=>{const r=indexedDB.open('patches-cloud',1);r.onupgradeneeded=()=>r.result.createObjectStore('kv');r.onsuccess=()=>ok(r.result);r.onerror=()=>no(fail('storage','This browser does not allow the app to store data. Leave private mode and try again.'))});
+const kv=async(m,f)=>{const d=await open();return new Promise((ok,no)=>{const t=d.transaction('kv',m),q=f(t.objectStore('kv'));t.oncomplete=()=>ok(q?.result);t.onerror=t.onabort=()=>no(fail('quota_exceeded','This device has no storage space left.'))})};
+const kset=(k,v)=>kv('readwrite',s=>s.put(v,k)),kget=k=>kv('readonly',s=>s.get(k)),kdel=k=>kv('readwrite',s=>s.delete(k));
+
+/* ---------- panggilan Drive ---------- */
+async function api(url,o={},tries=5){if(!live()){status();throw fail('auth','Tap the button at the top right to reconnect Google.')}
+  for(let i=0;;i++){let r;try{r=await fetch(url.startsWith('http')?url:API+url,{...o,headers:{Authorization:'Bearer '+tok.a,...o.headers}})}catch(e){if(e.name==='AbortError')throw e;if(i<1&&navigator.onLine){await wait(800);continue}throw fail('offline','You are offline. This opens again when the internet is back.')}
+    if(r.ok||r.status===308)return r;let why='';try{why=(await r.json()).error?.errors?.[0]?.reason||''}catch{}
+    if(r.status===401){tok=null;ls.set('tok',null);status();throw fail('auth','Tap the button at the top right to reconnect Google.')}
+    if(/storageQuotaExceeded/.test(why))throw fail('quota_exceeded','Your Google Drive is full.');
+    if((r.status===429||r.status>=500||/ateLimit/.test(why))&&i<tries){await wait(Math.min(30000,700*2**i)+Math.random()*500);continue}
+    throw fail(r.status===404?'missing':'drive','Google Drive refused this ('+r.status+(why?', '+why:'')+').')}}
+async function list(q,fields){let o=[],t='';do{const r=await(await api('files?'+new URLSearchParams({q,pageSize:1000,spaces:'drive',fields:`nextPageToken,files(${fields})`,...(t?{pageToken:t}:{})}))).json();o=o.concat(r.files||[]);t=r.nextPageToken}while(t);return o}
+let dirs=null,dirp=null;
+const folder=async(key,name,parent)=>{const f=(await list(`mimeType='application/vnd.google-apps.folder' and trashed=false and appProperties has { key='pb' and value='${key}' }`,'id,createdTime')).sort((a,b)=>a.createdTime<b.createdTime?-1:1)[0];if(f)return f.id;
+  return(await(await api('files?fields=id',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name,mimeType:'application/vnd.google-apps.folder',appProperties:{pb:key},...(parent?{parents:[parent]}:{})})})).json()).id};
+const places=()=>dirs?Promise.resolve(dirs):dirp=dirp||(async()=>{const root=await folder('root',"Patches' Brewery"),d={root,files:await folder('files','Files',root),data:await folder('data','App data (do not edit)',root)};dirs=d;await kset('dirs',d);return d})().finally(()=>dirp=null);
+async function putJson(name,text){const f=idx[name],T={'Content-Type':'application/json'};
+  if(f)try{const r=await(await api(`${UP}/${f.id}?uploadType=media&fields=id,modifiedTime`,{method:'PATCH',headers:T,body:text})).json();idx[name]={id:r.id,m:r.modifiedTime};return}catch(e){if(e.code!=='missing')throw e;delete idx[name]}
+  const make=async()=>{const b='pb'+Math.random().toString(36).slice(2),meta={name,parents:[(await places()).data],appProperties:{pb:'d'}};
+    return(await api(UP+'?uploadType=multipart&fields=id,modifiedTime',{method:'POST',headers:{'Content-Type':'multipart/related; boundary='+b},body:`--${b}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n--${b}\r\nContent-Type: application/json\r\n\r\n${text}\r\n--${b}--`})).json()};
+  let r;try{r=await make()}catch(e){if(e.code!=='missing')throw e;dirs=null;await kdel('dirs');r=await make()}idx[name]={id:r.id,m:r.modifiedTime}}
+const getJson=async id=>(await api(`files/${id}?alt=media`)).json();
+const trash=id=>api('files/'+id,{method:'PATCH',headers:{'Content-Type':'application/json'},body:'{"trashed":true}'}).catch(e=>{if(e.code!=='missing')throw e});
+
+/* ---------- catatan: gabungan semua device ---------- */
+let dev='',idx={},last='',full=0,ready=false,saving=Promise.resolve();
+const W={},own={},dirty=new Set(),out=new Map(),subs={},outV={};
+const col=c=>W[c]=W[c]||new Map();
+const hash=s=>{let n=0;for(const c of s)n=(n*31+c.charCodeAt())>>>0;return n};
+const shardOf=(c,id)=>c==='notes'?'notes-'+hash(id)%16:c==='brews'?'brews-'+hash(id)%8:c;
+function merge(c,docs){let ch=false;const m=col(c);for(const id in docs){const e=docs[id],o=m.get(id);if(!o||e.t>o.t){m.set(id,e);ch=true}}return ch}
+const seenDoc=new WeakMap();
+const snap=c=>({metadata:{fromCache:false},docs:[...col(c)].filter(([,e])=>!e.x).map(([id,e])=>{let o=seenDoc.get(e);if(!o)seenDoc.set(e,o={id,data:()=>JSON.parse(JSON.stringify(e.d))});return o})});
+function emit(c){if(!ready||!subs[c])return;if(typeof pend!=='undefined'&&pend>0)return void setTimeout(()=>emit(c),200);subs[c].forEach(f=>f(snap(c)))}
+/* tulis ke device dulu (gabung per 40 ms), baru ke Drive */
+let batch=null;const keep=new Set();
+function store(s){keep.add(s);dirty.add(s);return batch=batch||(saving=(async()=>{await wait(40);const a=[...keep];keep.clear();batch=null;await kv('readwrite',st=>{for(const s of a)st.put(own[s],'own:'+s);return st.put([...dirty],'dirty')})})())}
+async function put(c,id,d,x){const m=col(c),o=m.get(id),s=shardOf(c,id),e={t:Math.max(Date.now(),(o?.t||0)+1),...(x?{x:1}:{d})};m.set(id,e);const w=own[s]=own[s]||{c,docs:{}};w.docs[id]={t:e.t,...(x?{x:1}:{d})};const p=store(s);later();return p}
+const SIDE=/^(bodies|audio)$/;
+function docRef(c,id){
+  if(!SIDE.test(c))return{set:d=>put(c,id,d),update:f=>put(c,id,{...(col(c).get(id)?.d||{}),...f}),delete:()=>put(c,id,null,1),get:async()=>{const e=col(c).get(id);return{exists:!!e&&!e.x,data:()=>e.d}}};
+  const n=`b.${c}.${id}`,queue=async v=>{out.set(n,v);outV[n]=(outV[n]||0)+1;await kset('out:'+n,v);later()};
+  return{set:d=>queue(JSON.stringify(d)),delete:()=>queue(null),async get(){
+    if(out.has(n)){const v=out.get(n);return{exists:v!==null,data:()=>JSON.parse(v)}}
+    if(!idx[n]&&live())await pull().catch(()=>{});if(!idx[n]){if(!live()||!navigator.onLine)throw fail('offline','This text is not on this device yet. Connect to the internet and try again.');return{exists:false}}
+    const d=await getJson(idx[n].id);return{exists:true,data:()=>d}}}}
+/* kirim perubahan: isi catatan dulu, lalu daftar */
+let pushT=0,pushing=null,again=false,problem='';
+const later=(ms=2500)=>{clearTimeout(pushT);pushT=setTimeout(()=>push().catch(()=>{}),ms);status()};
+function push(){if(pushing){again=true;return pushing}if(!ready||!live()||!navigator.onLine){status();return Promise.resolve()}
+  return pushing=(async()=>{const jobs=[...out.keys()];let i=0;await Promise.all(Array.from({length:Math.min(4,jobs.length)},async()=>{while(i<jobs.length){const n=jobs[i++],v=out.get(n),k=outV[n];if(v===undefined)continue;
+      if(v===null){if(idx[n]){await trash(idx[n].id);delete idx[n]}}else await putJson(n,v);if(outV[n]===k){out.delete(n);await kdel('out:'+n)}}}));
+    for(const s of[...dirty]){const w=own[s];dirty.delete(s);try{for(const id in w.docs)if((col(w.c).get(id)?.t||0)>w.docs[id].t)delete w.docs[id];await putJson(`s.${dev}.${s}`,JSON.stringify(w))}catch(e){dirty.add(s);throw e}}
+    await kv('readwrite',st=>{st.put(idx,'idx');return st.put([...dirty],'dirty')});problem=''})().catch(e=>{problem=e.code==='auth'||e.code==='offline'?'':e.message;if(problem)later(30000);throw e}).finally(()=>{pushing=null;status();if(again){again=false;later(1000)}})}
+/* ambil perubahan dari device lain */
+let pulling=null;
+function pull(all){return pulling=pulling||(async()=>{const whole=all||!last||Date.now()-full>864e5;let q="trashed=false and appProperties has { key='pb' and value='d' }";if(!whole)q+=` and modifiedTime > '${new Date(Date.parse(last)-120000).toISOString()}'`;
+    const fs=await list(q,'id,name,modifiedTime'),news=[],best={};for(const f of fs)if(!best[f.name]||f.modifiedTime>best[f.name].modifiedTime)best[f.name]=f;
+    for(const n in best){const f=best[n],o=idx[n];if(o&&o.m>=f.modifiedTime)continue;if(n.startsWith('s.')&&!n.startsWith(`s.${dev}.`))news.push(f);else idx[n]={id:f.id,m:f.modifiedTime}}
+    let i=0;const ch=new Set();await Promise.all(Array.from({length:Math.min(6,news.length)},async()=>{while(i<news.length){const f=news[i++],w=await getJson(f.id);if(!w?.c||!w.docs)continue;if(merge(w.c,w.docs))ch.add(w.c);await kset('st:'+f.name,w);idx[f.name]={id:f.id,m:f.modifiedTime}}}));
+    if(whole)full=Date.now();last=fs.reduce((a,f)=>f.modifiedTime>a?f.modifiedTime:a,last);await kv('readwrite',st=>{st.put({last,full},'mark');return st.put(idx,'idx')});ch.forEach(emit);problem='';return ch.size})().catch(e=>{if(e.code!=='auth'&&e.code!=='offline')problem=e.message;throw e}).finally(()=>{pulling=null;status()})}
+
+/* ---------- status dan layar masuk ---------- */
+const state=()=>!navigator.onLine?'offline':!live()?'auth':problem?'problem':out.size||dirty.size||pushing?'up':'ok';
+const status=()=>{if(typeof sync==='function')try{sync()}catch{}};
+function gate(){if(document.getElementById('gate'))return;const e=document.createElement('div');e.id='gate';e.innerHTML=`<section class="p"><h1>Patches' Brewery</h1><p>Your notes, files and calendar are kept in your own Google Drive, in a folder called "Patches' Brewery".</p><p class="soft">The app can only open files it saved itself. It cannot see the rest of your Drive.</p><p role="alert" id="gnote"></p><div>${CID?'<button class="go" id="gin">Sign in with Google</button>':'<p><b>Setup is not finished.</b> The Google client ID still has to go into config.js.</p>'}</div></section>`;
+  document.body.append(e);e.querySelector('#gnote').textContent=note;const b=e.querySelector('#gin');if(b)b.onclick=()=>login('select_account')}
+document.addEventListener('click',e=>{if(e.target.closest?.('#sync')&&ready&&!live()&&CID){e.stopImmediatePropagation();e.preventDefault();login()}},true);
+
+let begun=null;
+const begin=()=>begun=begun||(async()=>{
+  if(quiet()){ss.set('quiet',Date.now());location.assign(loginUrl('none'));return new Promise(()=>{})}
+  if(!ls.get('in')||(!live()&&!await kget('acct'))){gate();return new Promise(()=>{})}
+  if(live())try{const a=(await(await api('about?fields=user(permissionId,emailAddress)')).json()).user,old=await kget('acct');if(old&&old!==a.permissionId)await wipe();await kset('acct',a.permissionId);ls.set('mail',a.emailAddress)}catch(e){if(!await kget('acct')){note=e.message;gate();return new Promise(()=>{})}}
+  const keys=await kv('readonly',s=>s.getAllKeys()),vals=await kv('readonly',s=>s.getAll());keys.forEach((k,i)=>{const v=vals[i];if(k==='dev')dev=v;else if(k==='idx')idx=v;else if(k==='mark'){last=v.last;full=v.full}else if(k==='dirs')dirs=v;else if(k==='dirty')v.forEach(s=>dirty.add(s));
+    else if(k.startsWith('own:')){own[k.slice(4)]=v;merge(v.c,v.docs)}else if(k.startsWith('st:'))merge(v.c,v.docs);else if(k.startsWith('out:'))out.set(k.slice(4),v)});
+  if(!dev){dev=crypto.randomUUID().slice(0,8);await kset('dev',dev)}
+  navigator.storage?.persist?.().catch(()=>{});
+  const go=()=>{if(ready)return;ready=true;Object.keys(subs).forEach(emit);later(500)};
+  if(last)go();
+  const first=async()=>{try{await pull();go()}catch(e){if(!ready){status();if(e.code!=='auth')setTimeout(first,5000)}}};first();
+  const tick=()=>{if(document.hidden||!ready)return;if(quiet()&&document.body.dataset.v&&!document.querySelector('dialog[open],#view')&&!/INPUT|TEXTAREA/.test(document.activeElement?.tagName)){ss.set('quiet',Date.now());return login('none')}if(live()&&navigator.onLine){pull().catch(()=>{});if(out.size||dirty.size)push().catch(()=>{})}status()};
+  setInterval(tick,30000);document.addEventListener('visibilitychange',()=>{if(document.hidden)push().catch(()=>{});else tick()});addEventListener('online',tick);addEventListener('offline',status);
+  return true})();
+async function wipe(){await kv('readwrite',s=>s.clear());try{for(const k of await caches.keys())if(k==='pb-files')await caches.delete(k)}catch{}await new Promise(ok=>{const r=indexedDB.deleteDatabase('patches');r.onsuccess=r.onerror=r.onblocked=ok})}
+async function signOut(){if((out.size||dirty.size)&&!confirm('Some changes have not reached Google Drive yet and will be lost. Sign out anyway?'))return;await wipe();for(const k of['tok','in','mail','ai','model'])ls.set(k,null);location.replace(HOME)}
+
+/* ---------- file asli ---------- */
+const CH=8*1024*1024;
+const assets={
+  async upload(blob,name){const type=blob.type||'application/octet-stream',go=async()=>api(UP+'?uploadType=resumable&fields=id',{method:'POST',headers:{'Content-Type':'application/json; charset=UTF-8','X-Upload-Content-Type':type,'X-Upload-Content-Length':String(blob.size)},body:JSON.stringify({name:name||'File '+new Date().toISOString().slice(0,16).replace('T',' '),parents:[(await places()).files],appProperties:{pb:'f'}})});
+    let r;try{r=await go()}catch(e){if(e.code!=='missing')throw e;dirs=null;await kdel('dirs');r=await go()}const u=r.headers.get('Location');if(!u)throw fail('drive','Google Drive did not start the upload.');
+    for(let a=0,bad=0;;){const z=Math.min(blob.size,a+CH),part=blob.slice(a,z);let x;try{x=await fetch(u,{method:'PUT',headers:{'Content-Range':blob.size?`bytes ${a}-${z-1}/${blob.size}`:'bytes */0'},body:part})}catch{x=null}
+      if(x&&(x.status===200||x.status===201)){const id=(await x.json()).id;remember(id,blob);return{id}}
+      if(x?.status===308){const g=/-(\d+)$/.exec(x.headers.get('Range')||'');a=g?+g[1]+1:z;bad=0;assets.onp?.(a/blob.size);continue}
+      if(++bad>5||x&&x.status<500&&x.status!==429)throw fail(x?.status===403?'quota_exceeded':'drive',x?.status===403?'Google Drive refused the file. It may be full.':'The upload stopped. Check your internet and import it again.');await wait(1000*2**bad)}},
+  async blob(id){try{const c=await caches.open('pb-files'),r=await c.match('/pb/'+id);if(r)return r.blob()}catch{}const b=await(await api(`files/${id}?alt=media`)).blob();remember(id,b);return b},
+  async range(id,a,z){const r=await api(`files/${id}?alt=media`,{headers:{Range:`bytes=${a}-${z-1}`}}),b=new Uint8Array(await r.arrayBuffer());return r.status===206||b.length===z-a?b:b.slice(a,z)},
+  cached:async id=>{try{return!!await(await caches.open('pb-files')).match('/pb/'+id)}catch{return false}},
+  async list(){const q=(await(await api('about?fields=storageQuota')).json()).storageQuota||{};return{usage:{bytes:+q.usage||0,maxBytes:+q.limit||0}}},
+  delete:id=>trash(id)};
+async function remember(id,b){if(b.size>40e6)return;try{const c=await caches.open('pb-files');await c.put('/pb/'+id,new Response(b));const k=await c.keys();for(const x of k.slice(0,Math.max(0,k.length-60)))await c.delete(x)}catch{}}
+
+/* ---------- AI: kunci sendiri, atau salin-tempel ---------- */
+const MODELS=[['claude-opus-5-5','Claude Opus 5.5 (best)'],['claude-haiku-5-5','Claude Haiku 5.5 (cheapest)']];
+async function ask(prompt,{signal,images}={}){const key=ls.get('ai');if(!key){if(images?.length)throw fail('needs_key','Reading scans and photos needs a Claude API key. Add one in Options.');if(!signal)throw fail('needs_key','No key');return byHand(prompt,signal)}
+  const model=ls.get('model')||MODELS[0][0],opus=model.includes('opus'),content=[];for(const b of images||[]){const d=await new Promise((ok,no)=>{const r=new FileReader();r.onload=()=>ok(r.result.split(',')[1]);r.onerror=()=>no(r.error);r.readAsDataURL(b)});content.push({type:'image',source:{type:'base64',media_type:b.type||'image/jpeg',data:d}})}content.push({type:'text',text:prompt});
+  for(let i=0;;i++){let r;try{r=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',signal,headers:{'content-type':'application/json','x-api-key':key,'anthropic-version':'2026-10-21','anthropic-dangerous-direct-browser-access':'true',...(opus?{'anthropic-beta':'server-side-fallback-2026-07-01'}:{})},body:JSON.stringify({model,max_tokens:16000,output_config:{effort:'medium'},...(opus?{fallbacks:'default'}:{}),messages:[{role:'user',content}]})})}catch(e){if(e.name==='AbortError')throw e;throw fail('offline','The AI could not be reached. Check your internet.')}
+    const j=await r.json().catch(()=>({}));if(r.ok){if(j.stop_reason==='refusal')throw fail('refused','The AI declined to answer this one. Try other notes.');return{text:(j.content||[]).filter(x=>x.type==='text').map(x=>x.text).join(''),truncated:j.stop_reason==='max_tokens'}}
+    if((r.status===529||r.status>=500)&&i<2){await wait(1500*2**i);continue}
+    const m=j.error?.message||'';throw fail('ai',r.status===401?'Your Claude API key was not accepted. Check it in Options.':/credit/i.test(m)?'Your Claude API account has no credit left.':r.status===429?'Too many AI requests right now. Wait a minute and try again.':'The AI answered with an error ('+r.status+'). '+m.slice(0,160))}}
+const byHand=(prompt,signal)=>new Promise((ok,no)=>{const d=document.createElement('dialog');d.innerHTML=`<form class="p" method="dialog"><h2>Brew with any AI app</h2><ol><li>Copy the request. It already contains your notes.</li><li>Paste it into Claude or another AI app and send it.</li><li>Copy the whole answer and paste it here.</li></ol><div><button type="button" class="go" data-k="copy">Copy the request</button></div><textarea aria-label="The AI answer" placeholder="Paste the answer here" style="min-height:140px"></textarea><p class="soft">To skip these steps, add a Claude API key in Options.</p><div class="row"><button type="button" class="go" data-k="ok">Use this answer</button><button type="button" data-k="no">Cancel</button></div></form>`;document.body.append(d);
+  const end=f=>{d.remove();f()},stop=()=>end(()=>no(fail('cancelled','Cancelled')));d.oncancel=e=>{e.preventDefault();stop()};signal?.addEventListener('abort',()=>d.isConnected&&stop());d.querySelector('form').onsubmit=e=>e.preventDefault();
+  d.onclick=async e=>{const b=e.target.closest('[data-k]'),t=d.querySelector('textarea');if(!b)return;if(b.dataset.k==='copy'){try{await navigator.clipboard.writeText(prompt);b.textContent='Copied'}catch{t.value=prompt;t.select();b.textContent='Copy the selected text, then clear the box'}}else if(b.dataset.k==='no')stop();else if(t.value.trim())end(()=>ok({text:t.value.trim(),truncated:false}));else t.focus()};d.showModal()});
+const sample=(p,o)=>ask(p,o);
+sample.json=async(p,o)=>{const t=(await ask(p,o)).text,a=t.indexOf('{'),z=t.lastIndexOf('}');try{return JSON.parse(t.slice(a,z+1))}catch{throw fail('ai','The answer was not complete. Try again, or pick fewer notes.')}};
+sample.limits=async()=>({images:ls.get('ai')?20:0});
+
+/* ---------- suara, dikte, unduhan ---------- */
+let spk=null;const tts=window.speechSynthesis?{speak:t=>new Promise((ok,no)=>{speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(t);u.lang=/\b(yang|dan|adalah|dengan|untuk|pada)\b/i.test(t)?'id-ID':'en-US';spk?.({code:'replaced'});spk=no;u.onend=()=>{if(spk===no)spk=null;ok()};u.onerror=()=>no({code:'failed'});speechSynthesis.speak(u)}),stop(){const s=spk;spk=null;speechSynthesis.cancel();s?.({code:'replaced'})}}:null;
+const SR0=window.SpeechRecognition||window.webkitSpeechRecognition;let fin=()=>{},sta=()=>{},rec0=null;
+const dictation=SR0?{onFinal:f=>fin=f,onState:f=>sta=f,start:async()=>{const r=rec0=new SR0();r.lang='id-ID';r.continuous=true;r.onresult=e=>{for(let i=e.resultIndex;i<e.results.length;i++)if(e.results[i].isFinal)fin({text:e.results[i][0].transcript.trim()})};r.onend=()=>sta({state:'idle'});r.onstart=()=>sta({state:'listening'});r.start()},stop:()=>rec0?.stop()}:null;
+const downloads={save:async({filename,data})=>{const u=URL.createObjectURL(data instanceof Blob?data:new Blob([data])),a=document.createElement('a');a.href=u;a.download=filename;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),60000)}};
+const coll=c=>({doc:id=>docRef(c,id),onSnapshot(f){(subs[c]=subs[c]||[]).push(f);if(ready)setTimeout(()=>f(snap(c)),0)}});
+const db={doc:()=>({collection:coll})};
+window.claude={use:async n=>{if(n==='db'||n==='user'){await begin();return n==='db'?db:{id:async()=>'me'}}return{assets,sample,tts,dictation,downloads}[n]||null}};
+if('serviceWorker'in navigator&&window.isSecureContext&&!window.PB_TEST)navigator.serviceWorker.register('sw.js').catch(()=>{});
+return{state,login,loginUrl,signOut,push,pull,ls,MODELS,problem:()=>problem,live,_:{W,own,out,dirty}}})();

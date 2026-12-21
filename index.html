@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Patches' Brewery</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="A study app for notes, files, quizzes and schedules, kept in your own Google Drive.">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' blob: https://cdnjs.cloudflare.com https://cdn.jsdelivr.net; worker-src 'self' blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob:; media-src blob:; connect-src 'self' data: blob: https://www.googleapis.com https://api.anthropic.com https://cdnjs.cloudflare.com; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="theme-color" content="#4b3524">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:ital,wght@0,400;0,700;1,400&family=Pixelify+Sans&display=swap">
+<link rel="stylesheet" href="app.css">
+</head>
+<body data-v="beranda">
+<canvas id="bg" aria-hidden="true"></canvas>
+<div id="quote"><p></p></div>
+<header id="top">
+  <button id="brand" data-a="go" data-i="beranda"><span id="logo"></span><span>Patches' Brewery</span></button>
+  <button id="sync" data-a="form" data-f="setelan" aria-label="Settings and sync status"></button>
+</header>
+<div id="alerts" aria-live="polite"></div>
+<main id="main"><p class="lone">Generating world...</p></main>
+<div id="hud"><div id="xp"><i></i><b></b></div><nav id="nav" aria-label="Main menu"></nav></div>
+<dialog id="dlg"></dialog>
+<div id="busy" hidden></div>
+<div id="toast" role="status" hidden></div>
+<input type="file" id="pick" multiple hidden>
+<script src="config.js"></script>
+<script src="cloud.js"></script>
+<script src="art.js"></script>
+<script src="lib.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
