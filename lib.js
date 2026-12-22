@@ -17,7 +17,7 @@ let tt;function toast(msg,act,fn,end){const t=$('#toast');clearTimeout(tt);if(t.
 function busy(msg,cancel){const b=$('#busy');b.hidden=!msg;if(!msg)return;b.innerHTML=px('ramuan',72)+'<div></div>';b.lastChild.textContent=msg;if(cancel){const c=document.createElement('button');c.textContent='Cancel';c.onclick=cancel;b.append(c)}}
 
 /* ---------- penyimpanan ---------- */
-const COLS=['blocks','notes','brews','tasks','events','patients','visits','logs','facts','journal','stats','prefs','pins','drugs','terms','atlas'];
+const COLS=['blocks','notes','brews','tasks','events','patients','visits','logs','facts','journal','stats','prefs','pins','drugs','terms','atlas','pet'];
 const seen=new WeakMap(),S={},fresh={};COLS.forEach(c=>S[c]=new Map());
 const all=c=>[...S[c].values()],one=(c,i)=>S[c].get(i);
 let cap={},base=null,mode='load',pend=0,onData=()=>{};
@@ -121,7 +121,7 @@ async function loadAudio(a){if(a.asset)return URL.createObjectURL(new Blob([awai
   const b=atob(s),u=new Uint8Array(b.length);for(let i=0;i<b.length;i++)u[i]=b.charCodeAt(i);return URL.createObjectURL(new Blob([u],{type:a.type}))}
 const dropAudio=a=>{if(a.asset)cap.assets.delete(a.asset).catch(()=>{});else if(base)for(let i=0;i<a.n;i++)write('audio',a.id+'-'+i,()=>ref('audio',a.id+'-'+i).delete())};
 async function shrink(blob,max=1600){const u=URL.createObjectURL(blob);try{const im=new Image();im.src=u;await im.decode();const k=Math.min(1,max/Math.max(im.width,im.height)),c=document.createElement('canvas');c.width=im.width*k;c.height=im.height*k;const g=c.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,c.width,c.height);g.drawImage(im,0,0,c.width,c.height);return await new Promise(r=>c.toBlob(r,'image/jpeg',.82))}finally{URL.revokeObjectURL(u)}}
-async function upload(blob,name){if(!cap.assets)return null;if(cap.assets.onp!==upload.p)cap.assets.onp=upload.p=p=>busy(`Uploading ${name||'file'} to Google Drive: ${Math.round(p*100)}%`);for(let i=0;;i++)try{return(await cap.assets.upload(blob,name)).id}catch(e){if(i<3&&/rate_limited|store_unavailable/.test(e.code)){await nap(1500*2**i);continue}upload.err=e.message||'upload failed';return null}}
+async function upload(blob,name,onp){if(!cap.assets)return null;const f=onp||(p=>busy(`Uploading ${name||'file'} to Google Drive: ${Math.round(p*100)}%`));for(let i=0;;i++)try{return(await cap.assets.upload(blob,name,f)).id}catch(e){if(i<3&&/rate_limited|store_unavailable/.test(e.code)){await nap(1500*2**i);continue}upload.err=e.message||'upload failed';return null}}
 async function saveText(meta,html){ // dokumen maksimal 256 KB, jadi teks panjang dipecah
   if(html.length<110000&&new Blob([html]).size<220000)return[await addNote(meta,{html})];
   const t=plain(html),L=70000,n=Math.ceil(t.length/L),o=[];for(let i=0;i<n;i++)o.push(await addNote({...meta,asset:i?null:meta.asset||null,parts:i?null:meta.parts||null,title:`${meta.title} (${i+1}/${n})`,created:meta.created+i},{html:paras(t.slice(i*L,(i+1)*L))}));return o}
@@ -154,31 +154,57 @@ async function scanPages(n,src){if(n.kind==='image')return[src||await blobOf(n.a
   try{for(let i=1;i<=Math.min(20,doc.numPages);i++)o.push((await pageJpg(doc,i,1400,.8)).blob);return o}finally{doc.destroy()}}
 const zipLib=()=>lib(CDN+'jszip/3.10.1/jszip.min.js');
 const xmlText=(x,tag)=>[...new DOMParser().parseFromString(x,'application/xml').getElementsByTagName(tag)].map(e=>e.textContent);
+const BIGF=150e6;
+/* ZIP dibaca langsung dari disk, satu file isi per giliran: ZIP berukuran GB nggak perlu dimuat sekaligus */
+async function zipList(file){const u8=async(a,n)=>new Uint8Array(await file.slice(a,a+n).arrayBuffer());
+  const tl=Math.min(file.size,65557),t=await u8(file.size-tl,tl),dv=new DataView(t.buffer);let e=-1;for(let i=t.length-22;i>=0;i--)if(dv.getUint32(i,true)===0x06054b50){e=i;break}if(e<0)throw new Error('this zip file is damaged or not a zip');
+  let n=dv.getUint16(e+10,true),sz=dv.getUint32(e+12,true),off=dv.getUint32(e+16,true);
+  if((n===0xffff||sz===0xffffffff||off===0xffffffff)&&e>=20&&dv.getUint32(e-20,true)===0x07064b50){const z=await u8(Number(dv.getBigUint64(e-12,true)),56),zv=new DataView(z.buffer);if(zv.getUint32(0,true)===0x06064b50){sz=Number(zv.getBigUint64(40,true));off=Number(zv.getBigUint64(48,true))}}
+  const cd=await u8(off,sz),v=new DataView(cd.buffer),dec=new TextDecoder(),out=[];
+  for(let p=0;p+46<=cd.length&&v.getUint32(p,true)===0x02014b50;){const fl=v.getUint16(p+8,true),m=v.getUint16(p+10,true),nl=v.getUint16(p+28,true),xl=v.getUint16(p+30,true),cl=v.getUint16(p+32,true);let cs=v.getUint32(p+20,true),us=v.getUint32(p+24,true),lo=v.getUint32(p+42,true);
+    for(let x=p+46+nl,xe=x+xl;x+4<=xe;){const id=v.getUint16(x,true),l=v.getUint16(x+2,true);if(id===1){let q=x+4;if(us===0xffffffff){us=Number(v.getBigUint64(q,true));q+=8}if(cs===0xffffffff){cs=Number(v.getBigUint64(q,true));q+=8}if(lo===0xffffffff)lo=Number(v.getBigUint64(q,true))}x+=4+l}
+    const name=dec.decode(cd.subarray(p+46,p+46+nl));out.push({name,dir:name.endsWith('/'),enc:fl&1,m,cs,us,lo});p+=46+nl+xl+cl}
+  return out}
+async function zipBlob(file,f){const hd=new DataView(await file.slice(f.lo,f.lo+30).arrayBuffer());if(hd.getUint32(0,true)!==0x04034b50)throw new Error('this part of the zip is damaged');
+  const a=f.lo+30+hd.getUint16(26,true)+hd.getUint16(28,true),raw=file.slice(a,a+f.cs);if(f.m===0)return raw;if(f.m!==8)throw new Error('packed in a way this app cannot open');
+  return new Response(raw.stream().pipeThrough(new DecompressionStream('deflate-raw'))).blob()}
 async function importFile(file,ctx,depth=0){
   const name=file.name||'file',ext=(name.match(/\.([^.]+)$/)||[])[1]?.toLowerCase()||'',title=name.replace(/\.[^.]+$/,''),now=Date.now();
   const meta={block:ctx.block||'',part:ctx.part||'',topic:ctx.topic||'',title,kind:'file',ext,size:file.size,created:now,updated:now};
-  const say=m=>{if(ctx.stop)throw new Error('cancelled');busy((ctx.pre||'')+m,()=>{ctx.stop=1})};say('Reading '+name+'...');
-  if(file.size>300e6)throw new Error('over 300 MB. Split it first, for example per chapter');
+  let pct=null,last='';const say=m=>{if(ctx.stop)throw new Error('cancelled');last=m;busy((ctx.pre||'')+m+(pct!=null&&pct<1?` (uploading ${Math.round(pct*100)}%)`:''),()=>{ctx.stop=1})};say('Reading '+name+'...');
+  /* upload jalan di belakang sambil teksnya dibaca */
+  const bg=b=>upload(b,name,p=>{pct=p;try{say(last||name)}catch{}});let early=null;const startUp=()=>early??=(cap.assets?bg(file):Promise.resolve(null));
+  const drop1=pr=>pr?.then(id=>id&&cap.assets.delete(id).catch(()=>{}));
+  const storeOnly=async why=>{if(!cap.assets)throw new Error(why||'this file type is not supported yet');if(!early)say(name);const id=await startUp();if(!id)throw new Error(upload.err);
+    if(!put('notes',{...meta,...(ext==='pdf'?{asset:id}:{file:id,url:driveUrl(id)}),html:''})){drop1(early);throw new Error('your data is still loading')}ctx.ok++;if(why)(ctx.info||ctx.bad).push(name+': '+why)};
+  if(file.size>BIGF&&cap.assets?.list){let q;try{q=(await cap.assets.list()).usage}catch{}if(q?.maxBytes&&file.size>q.maxBytes-q.bytes)throw new Error(`not enough space in your Google Drive (${((q.maxBytes-q.bytes)/1e9).toFixed(1)} GB free)`)}
   const same=n=>n.size===file.size&&n.ext===ext&&(n.title===title||n.title.startsWith(title+' (')||n.title.startsWith(title+': '));
   const bare=all('notes').filter(n=>n.kind==='file'&&!n.asset&&!n.parts&&!n.file&&same(n)).sort((a,b)=>a.title.localeCompare(b.title,undefined,{numeric:true}))[0];
   if(bare&&cap.assets){const id=await upload(file,name);if(!id)throw new Error(upload.err);await patch('notes',bare.id,ext==='pdf'?{asset:id}:{file:id,url:driveUrl(id)});ctx.back=(ctx.back||0)+1;ctx.ok++;return}
-  const keep=async()=>{if(!cap.assets)return;const id=await upload(file,name);if(id){meta.file=id;meta.url=driveUrl(id)}else ctx.bad.push(name+': text saved, but not the file ('+upload.err+')')};
+  const keep=async()=>{if(!cap.assets)return;const id=await startUp();if(id){meta.file=id;meta.url=driveUrl(id)}else ctx.bad.push(name+': text saved, but not the file ('+upload.err+')')};
   if(all('notes').some(n=>n.size===file.size&&n.ext===ext&&n.block===meta.block&&(n.part||'')===meta.part&&(n.title===title||n.title.startsWith(title+' (')||n.title.startsWith(title+': '))))throw new Error('already imported');
   if(ext==='zip'){
-    if(depth)throw new Error('zip inside a zip');await zipLib();const z=await JSZip.loadAsync(file);
-    const fs=Object.values(z.files).filter(f=>!f.dir&&!/__MACOSX|(^|\/)\./.test(f.name));if(fs.length>1000)ctx.bad.push('zip: only the first 1000 files were taken');
-    let k=0;for(const f of fs.slice(0,1000)){if(ctx.stop)break;k++;try{const dir=f.name.split('/').slice(-2,-1)[0],sub={...ctx,topic:dir||title,ok:0,pre:`${k}/${fs.length} `};await importFile(new File([await f.async('blob')],f.name.split('/').pop()),sub,1);ctx.ok+=sub.ok;ctx.stop=sub.stop}catch(e){if(e.message==='cancelled')ctx.stop=1;else ctx.bad.push(f.name+': '+e.message)}}return}
+    if(depth)throw new Error('zip inside a zip');const ZMAX=3000,skip=f=>f.dir||/__MACOSX|(^|\/)\./.test(f.name);let fs,get;
+    if(typeof DecompressionStream==='function'){say('Opening '+name+'...');fs=(await zipList(file)).filter(f=>!skip(f));get=f=>zipBlob(file,f)}
+    else{if(file.size>300e6)throw new Error('this browser is too old to open big zip files. Update it or use Chrome');await zipLib();const z=await JSZip.loadAsync(file);fs=Object.values(z.files).filter(f=>!skip(f));get=f=>f.async('blob')}
+    const locked=fs.filter(f=>f.enc);if(locked.length)ctx.bad.push(`${name}: ${locked.length} password-protected files were skipped`);fs=fs.filter(f=>!f.enc);
+    if(fs.length>ZMAX)ctx.bad.push(`${name}: only the first ${ZMAX} files were taken`);
+    let k=0;for(const f of fs.slice(0,ZMAX)){if(ctx.stop)break;k++;try{const dir=f.name.split('/').slice(-2,-1)[0],sub={...ctx,topic:dir||title,ok:0,pre:`${ctx.pre||''}${k}/${fs.length} `};
+      say(`${f.name.split('/').pop()}: unzipping...`);await importFile(new File([await get(f)],f.name.split('/').pop()),sub,1);ctx.ok+=sub.ok;if(sub.stop)ctx.stop=1}catch(e){if(e.message==='cancelled')ctx.stop=1;else ctx.bad.push(f.name+': '+e.message)}}return}
+  if(file.size>BIGF)return storeOnly('saved as a file. It is too big to read the text inside, so search finds it by name');
   if(AUDIO.test(ext)||(file.type||'').startsWith('audio/')){const T={mp3:'audio/mpeg',m4a:'audio/mp4',wav:'audio/wav',ogg:'audio/ogg',opus:'audio/ogg',webm:'audio/webm',aac:'audio/aac'};await saveAudio(file.type?file:new Blob([file],{type:T[ext]||'audio/mpeg'}),meta);ctx.ok++;return}
   if(IMG.test(ext)){let s;try{s=await shrink(file)}catch{throw new Error('this image format cannot be read, save it as JPG')}
     const n=put('notes',{...meta,kind:'image',asset:await upload(s,name),html:''});if(!n)throw new Error('your data is still loading');ctx.scans.push({n,src:s});ctx.ok++;return}
   let html='';
-  if(ext==='pdf'){const doc=await openPdf(new Uint8Array(await file.arrayBuffer()));try{
+  if(ext==='pdf'){const fast=cap.assets&&(!ctx.light||file.size<=8e6),up=fast?bg(file.type==='application/pdf'?file:new Blob([file],{type:'application/pdf'})):null;let doc;
+    try{doc=await openPdf(new Uint8Array(await file.arrayBuffer()))}catch(e){if(up&&!ctx.stop){early=up;return storeOnly('saved as a file. Its text could not be read')}drop1(up);throw e}try{
     const text=await pdfText(doc,(i,n)=>say(`${name}: page ${i} of ${n}`));html=paras(text);
-    if(cap.assets){let why='';if(!ctx.light||file.size<=8e6){meta.asset=await upload(file.type==='application/pdf'?file:new Blob([file],{type:'application/pdf'}),name);if(!meta.asset)why=upload.err}
+    if(cap.assets){let why='';if(fast){if(pct!=null&&pct<1)say(name+': text read');meta.asset=await up;if(!meta.asset)why=upload.err}
       else try{meta.parts=await compact(doc,(i,n)=>say(`${name}: light copy, page ${i} of ${n}`))}catch(e){if(ctx.stop)throw e;why=e.message}
       if(why)ctx.bad.push(name+': text saved, but not the file ('+why+')')}
-    const scan=text.length<doc.numPages*60,n=(await saveText(meta,html))[0];if(!n)throw new Error('it could not be saved');if(scan)ctx.scans.push({n,src:file});ctx.ok++;return}finally{doc.destroy()}}
-  else if(ext==='docx'){await lib(CDN+'mammoth/1.6.0/mammoth.browser.min.js');html=await clean((await mammoth.convertToHtml({arrayBuffer:await file.arrayBuffer()})).value)}
+    const scan=text.length<doc.numPages*60,n=(await saveText(meta,html))[0];if(!n)throw new Error('it could not be saved');if(scan)ctx.scans.push({n,src:file});ctx.ok++;return}catch(e){drop1(up);throw e}finally{doc.destroy()}}
+  startUp();try{
+  if(ext==='docx'){await lib(CDN+'mammoth/1.6.0/mammoth.browser.min.js');html=await clean((await mammoth.convertToHtml({arrayBuffer:await file.arrayBuffer()})).value)}
   else if(ext==='epub'){await zipLib();const z=await JSZip.loadAsync(file);const P=new DOMParser(),opf=Object.keys(z.files).find(f=>/\.opf$/i.test(f));let list=[];
     if(opf){const x=P.parseFromString(await z.file(opf).async('string'),'application/xml'),dir=opf.replace(/[^/]*$/,''),m={};for(const i of x.getElementsByTagNameNS('*','item'))m[i.getAttribute('id')]=i.getAttribute('href');for(const i of x.getElementsByTagNameNS('*','itemref')){let p=m[i.getAttribute('idref')]||'';try{p=decodeURIComponent(p)}catch{}list.push(dir+p)}}
     if(!list.length)list=Object.keys(z.files).filter(f=>/\.x?html?$/i.test(f)).sort();
@@ -191,9 +217,10 @@ async function importFile(file,ctx,depth=0){
       if(!await addNote({...meta,kind:'sheet',title:w.SheetNames.length>1?`${title}: ${s}`:title},{rows:r}))throw new Error('your data is still loading')}ctx.ok++;return}
   else if(/^(html?|xhtml)$/.test(ext))html=await clean(await file.text());
   else if(ext==='md')html=md(await file.text());
-  else if(/^(doc|ppt)$/.test(ext))throw new Error('old format, save it as .'+ext+'x');
-  else{const t=await file.text();if(/\u0000|\uFFFD{3}/.test(t.slice(0,4000)))throw new Error('this file type is not supported yet');html=ext==='rtf'?paras(t.replace(/\\par[d]?/g,'\n').replace(/\{\\\*[^}]*\}|\\[a-z]+-?\d* ?|[{}]/g,'')):paras(t)}
-  if(!plain(html))throw new Error('there is no text in it');await keep();
+  else if(/^(doc|ppt)$/.test(ext))return storeOnly('saved as a file. Old format: save it as .'+ext+'x if you want its text searchable');
+  else{const t=file.size>40e6?'\u0000':await file.text();if(/\u0000|\uFFFD{3}/.test(t.slice(0,4000)))return storeOnly();html=ext==='rtf'?paras(t.replace(/\\par[d]?/g,'\n').replace(/\{\\\*[^}]*\}|\\[a-z]+-?\d* ?|[{}]/g,'')):paras(t)}
+  }catch(e){if(ctx.stop||/still loading|cancelled/.test(e.message))throw e;return storeOnly('saved as a file. Its text could not be read')}
+  if(!plain(html))return storeOnly();await keep();
   if(!(await saveText(meta,html))[0])throw new Error('your data is still loading');ctx.ok++}
 async function readScans(list){let ok=0;
   for(const{n,src}of list){busy('Preparing '+n.title+'...');let bs;try{bs=await scanPages(n,src)}catch(e){busy();toast(e.message);break}let t='';for(let i=0;i<bs.length;i+=4){const r=await ai(`Reading the text in ${n.title} (${Math.min(i+4,bs.length)}/${bs.length})...`,'Salin semua tulisan di gambar ini apa adanya, urut, dalam markdown. Pertahankan judul, daftar, dan tabel. Untuk diagram tulis labelnya dan hubungannya secara singkat. Kalau ada kata yang nggak terbaca tulis [tidak terbaca], jangan ditebak. Balas isinya saja.',{images:bs.slice(i,i+4)});if(r===null)break;t+=r+'\n\n'}

@@ -112,14 +112,21 @@ async function wipe(){await kv('readwrite',s=>s.clear());try{for(const k of awai
 async function signOut(){if((out.size||dirty.size)&&!confirm('Some changes have not reached Google Drive yet and will be lost. Sign out anyway?'))return;await wipe();for(const k of['tok','in','mail','ai','model'])ls.set(k,null);location.replace(HOME)}
 
 /* ---------- file asli ---------- */
-const CH=8*1024*1024;
+const MB=1024*1024;
+/* satu potongan lewat XHR supaya persennya jalan terus, bukan loncat per potongan */
+const putPart=(u,part,range,onp)=>new Promise(ok=>{const x=new XMLHttpRequest();x.open('PUT',u);x.setRequestHeader('Content-Range',range);x.upload.onprogress=e=>onp?.(e.loaded);
+  x.onload=()=>ok({status:x.status,range:x.getResponseHeader('Range')||'',json:()=>JSON.parse(x.responseText||'{}')});x.onerror=x.ontimeout=()=>ok(null);x.timeout=600000;x.send(part)});
 const assets={
-  async upload(blob,name){const type=blob.type||'application/octet-stream',go=async()=>api(UP+'?uploadType=resumable&fields=id',{method:'POST',headers:{'Content-Type':'application/json; charset=UTF-8','X-Upload-Content-Type':type,'X-Upload-Content-Length':String(blob.size)},body:JSON.stringify({name:name||'File '+new Date().toISOString().slice(0,16).replace('T',' '),parents:[(await places()).files],appProperties:{pb:'f'}})});
+  /* potongan mulai 16 MB, membesar sampai 128 MB kalau internetnya kencang: makin sedikit jeda antar potongan */
+  async upload(blob,name,onp=assets.onp){
+    const type=blob.type||'application/octet-stream',go=async()=>api(UP+'?uploadType=resumable&fields=id',{method:'POST',headers:{'Content-Type':'application/json; charset=UTF-8','X-Upload-Content-Type':type,'X-Upload-Content-Length':String(blob.size)},body:JSON.stringify({name:name||'File '+new Date().toISOString().slice(0,16).replace('T',' '),parents:[(await places()).files],appProperties:{pb:'f'}})});
     let r;try{r=await go()}catch(e){if(e.code!=='missing')throw e;dirs=null;await kdel('dirs');r=await go()}const u=r.headers.get('Location');if(!u)throw fail('drive','Google Drive did not start the upload.');
-    for(let a=0,bad=0;;){const z=Math.min(blob.size,a+CH),part=blob.slice(a,z);let x;try{x=await fetch(u,{method:'PUT',headers:{'Content-Range':blob.size?`bytes ${a}-${z-1}/${blob.size}`:'bytes */0'},body:part})}catch{x=null}
-      if(x&&(x.status===200||x.status===201)){const id=(await x.json()).id;remember(id,blob);return{id}}
-      if(x?.status===308){const g=/-(\d+)$/.exec(x.headers.get('Range')||'');a=g?+g[1]+1:z;bad=0;assets.onp?.(a/blob.size);continue}
-      if(++bad>5||x&&x.status<500&&x.status!==429)throw fail(x?.status===403?'quota_exceeded':'drive',x?.status===403?'Google Drive refused the file. It may be full.':'The upload stopped. Check your internet and import it again.');await wait(1000*2**bad)}},
+    for(let a=0,bad=0,ch=16*MB;;){const z=Math.min(blob.size,a+ch),t0=Date.now(),x=await putPart(u,blob.slice(a,z),blob.size?`bytes ${a}-${z-1}/${blob.size}`:'bytes */0',l=>onp?.(Math.min(1,(a+l)/blob.size)));
+      if(x&&(x.status===200||x.status===201)){onp?.(1);const id=x.json().id;remember(id,blob);return{id}}
+      if(x?.status===308){const g=/-(\d+)$/.exec(x.range);const was=a;a=g?+g[1]+1:0;if(a>was&&Date.now()-t0<8000&&ch<128*MB)ch*=2;bad=0;onp?.(a/blob.size);continue}
+      if(x?.status===404||x?.status===410)throw fail('drive','The upload expired. Import the file again.');
+      if(++bad>6||x&&x.status<500&&x.status!==429)throw fail(x?.status===403?'quota_exceeded':'drive',x?.status===403?'Google Drive refused the file. It may be full.':'The upload stopped. Check your internet and import it again.');
+      ch=Math.max(8*MB,ch/2);await wait(1000*2**bad);const q=await putPart(u,new Blob([]),`bytes */${blob.size}`);if(q?.status===308){const g=/-(\d+)$/.exec(q.range);a=g?+g[1]+1:0}else if(q&&(q.status===200||q.status===201)){const id=q.json().id;return{id}}}},
   async blob(id){try{const c=await caches.open('pb-files'),r=await c.match('/pb/'+id);if(r)return r.blob()}catch{}const b=await(await api(`files/${id}?alt=media`)).blob();remember(id,b);return b},
   async range(id,a,z){const r=await api(`files/${id}?alt=media`,{headers:{Range:`bytes=${a}-${z-1}`}}),b=new Uint8Array(await r.arrayBuffer());return r.status===206||b.length===z-a?b:b.slice(a,z)},
   cached:async id=>{try{return!!await(await caches.open('pb-files')).match('/pb/'+id)}catch{return false}},
