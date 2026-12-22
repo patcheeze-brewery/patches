@@ -121,12 +121,12 @@ const assets={
   async upload(blob,name,onp=assets.onp){
     const type=blob.type||'application/octet-stream',go=async()=>api(UP+'?uploadType=resumable&fields=id',{method:'POST',headers:{'Content-Type':'application/json; charset=UTF-8','X-Upload-Content-Type':type,'X-Upload-Content-Length':String(blob.size)},body:JSON.stringify({name:name||'File '+new Date().toISOString().slice(0,16).replace('T',' '),parents:[(await places()).files],appProperties:{pb:'f'}})});
     let r;try{r=await go()}catch(e){if(e.code!=='missing')throw e;dirs=null;await kdel('dirs');r=await go()}const u=r.headers.get('Location');if(!u)throw fail('drive','Google Drive did not start the upload.');
-    for(let a=0,bad=0,ch=16*MB;;){const z=Math.min(blob.size,a+ch),t0=Date.now(),x=await putPart(u,blob.slice(a,z),blob.size?`bytes ${a}-${z-1}/${blob.size}`:'bytes */0',l=>onp?.(Math.min(1,(a+l)/blob.size)));
+    for(let a=0,bad=0,stall=0,ch=16*MB;;){const z=Math.min(blob.size,a+ch),t0=Date.now(),x=await putPart(u,blob.slice(a,z),blob.size?`bytes ${a}-${z-1}/${blob.size}`:'bytes */0',l=>onp?.(Math.min(1,(a+l)/blob.size)));
       if(x&&(x.status===200||x.status===201)){onp?.(1);const id=x.json().id;remember(id,blob);return{id}}
-      if(x?.status===308){const g=/-(\d+)$/.exec(x.range);const was=a;a=g?+g[1]+1:0;if(a>was&&Date.now()-t0<8000&&ch<128*MB)ch*=2;bad=0;onp?.(a/blob.size);continue}
+      if(x?.status===308){const g=/-(\d+)$/.exec(x.range);const was=a;a=g?+g[1]+1:z;if(a>was)stall=0;else if(++stall>6)throw fail('drive','The upload stopped. Check your internet and import it again.');if(a>was&&Date.now()-t0<8000&&ch<128*MB)ch*=2;bad=0;onp?.(a/blob.size);continue}
       if(x?.status===404||x?.status===410)throw fail('drive','The upload expired. Import the file again.');
       if(++bad>6||x&&x.status<500&&x.status!==429)throw fail(x?.status===403?'quota_exceeded':'drive',x?.status===403?'Google Drive refused the file. It may be full.':'The upload stopped. Check your internet and import it again.');
-      ch=Math.max(8*MB,ch/2);await wait(1000*2**bad);const q=await putPart(u,new Blob([]),`bytes */${blob.size}`);if(q?.status===308){const g=/-(\d+)$/.exec(q.range);a=g?+g[1]+1:0}else if(q&&(q.status===200||q.status===201)){const id=q.json().id;return{id}}}},
+      ch=Math.max(8*MB,ch/2);await wait(1000*2**bad);const q=await putPart(u,new Blob([]),`bytes */${blob.size}`);if(q?.status===308){const g=/-(\d+)$/.exec(q.range);if(g)a=+g[1]+1}else if(q&&(q.status===200||q.status===201)){const id=q.json().id;return{id}}}},
   async blob(id){try{const c=await caches.open('pb-files'),r=await c.match('/pb/'+id);if(r)return r.blob()}catch{}const b=await(await api(`files/${id}?alt=media`)).blob();remember(id,b);return b},
   async range(id,a,z){const r=await api(`files/${id}?alt=media`,{headers:{Range:`bytes=${a}-${z-1}`}}),b=new Uint8Array(await r.arrayBuffer());return r.status===206||b.length===z-a?b:b.slice(a,z)},
   cached:async id=>{try{return!!await(await caches.open('pb-files')).match('/pb/'+id)}catch{return false}},

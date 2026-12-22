@@ -121,7 +121,7 @@ async function loadAudio(a){if(a.asset)return URL.createObjectURL(new Blob([awai
   const b=atob(s),u=new Uint8Array(b.length);for(let i=0;i<b.length;i++)u[i]=b.charCodeAt(i);return URL.createObjectURL(new Blob([u],{type:a.type}))}
 const dropAudio=a=>{if(a.asset)cap.assets.delete(a.asset).catch(()=>{});else if(base)for(let i=0;i<a.n;i++)write('audio',a.id+'-'+i,()=>ref('audio',a.id+'-'+i).delete())};
 async function shrink(blob,max=1600){const u=URL.createObjectURL(blob);try{const im=new Image();im.src=u;await im.decode();const k=Math.min(1,max/Math.max(im.width,im.height)),c=document.createElement('canvas');c.width=im.width*k;c.height=im.height*k;const g=c.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,c.width,c.height);g.drawImage(im,0,0,c.width,c.height);return await new Promise(r=>c.toBlob(r,'image/jpeg',.82))}finally{URL.revokeObjectURL(u)}}
-async function upload(blob,name,onp){if(!cap.assets)return null;const f=onp||(p=>busy(`Uploading ${name||'file'} to Google Drive: ${Math.round(p*100)}%`));for(let i=0;;i++)try{return(await cap.assets.upload(blob,name,f)).id}catch(e){if(i<3&&/rate_limited|store_unavailable/.test(e.code)){await nap(1500*2**i);continue}upload.err=e.message||'upload failed';return null}}
+async function upload(blob,name,onp){if(!cap.assets)return null;const f=onp||(p=>busy(`Uploading ${name||'file'} to Google Drive: ${Math.round(p*100)}%`));for(let i=0,t0=Date.now();;i++)try{return(await cap.assets.upload(blob,name,f)).id}catch(e){if(i<3&&/rate_limited|store_unavailable/.test(e.code)||i<2&&Date.now()-t0<20000&&/^(drive|offline)$/.test(e.code)){await nap(1500*2**i);continue}upload.err=e.message||'upload failed';return null}}
 async function saveText(meta,html){ // dokumen maksimal 256 KB, jadi teks panjang dipecah
   if(html.length<110000&&new Blob([html]).size<220000)return[await addNote(meta,{html})];
   const t=plain(html),L=70000,n=Math.ceil(t.length/L),o=[];for(let i=0;i<n;i++)o.push(await addNote({...meta,asset:i?null:meta.asset||null,parts:i?null:meta.parts||null,title:`${meta.title} (${i+1}/${n})`,created:meta.created+i},{html:paras(t.slice(i*L,(i+1)*L))}));return o}
@@ -179,7 +179,7 @@ async function importFile(file,ctx,depth=0){
     if(!put('notes',{...meta,...(ext==='pdf'?{asset:id}:{file:id,url:driveUrl(id)}),html:''})){drop1(early);throw new Error('your data is still loading')}ctx.ok++;if(why)(ctx.info||ctx.bad).push(name+': '+why)};
   if(file.size>BIGF&&cap.assets?.list){let q;try{q=(await cap.assets.list()).usage}catch{}if(q?.maxBytes&&file.size>q.maxBytes-q.bytes)throw new Error(`not enough space in your Google Drive (${((q.maxBytes-q.bytes)/1e9).toFixed(1)} GB free)`)}
   const same=n=>n.size===file.size&&n.ext===ext&&(n.title===title||n.title.startsWith(title+' (')||n.title.startsWith(title+': '));
-  const bare=all('notes').filter(n=>n.kind==='file'&&!n.asset&&!n.parts&&!n.file&&same(n)).sort((a,b)=>a.title.localeCompare(b.title,undefined,{numeric:true}))[0];
+  const bare=all('notes').filter(n=>n.kind==='file'&&!n.asset&&!n.parts&&!n.file&&same(n)&&!all('notes').some(x=>x.block===n.block&&(x.asset||x.parts||x.file)&&same(x))).sort((a,b)=>a.title.localeCompare(b.title,undefined,{numeric:true}))[0];
   if(bare&&cap.assets){const id=await upload(file,name);if(!id)throw new Error(upload.err);await patch('notes',bare.id,ext==='pdf'?{asset:id}:{file:id,url:driveUrl(id)});ctx.back=(ctx.back||0)+1;ctx.ok++;return}
   const keep=async()=>{if(!cap.assets)return;const id=await startUp();if(id){meta.file=id;meta.url=driveUrl(id)}else ctx.bad.push(name+': text saved, but not the file ('+upload.err+')')};
   if(all('notes').some(n=>n.size===file.size&&n.ext===ext&&n.block===meta.block&&(n.part||'')===meta.part&&(n.title===title||n.title.startsWith(title+' (')||n.title.startsWith(title+': '))))throw new Error('already imported');
@@ -194,7 +194,7 @@ async function importFile(file,ctx,depth=0){
   if(file.size>BIGF)return storeOnly('saved as a file. It is too big to read the text inside, so search finds it by name');
   if(AUDIO.test(ext)||(file.type||'').startsWith('audio/')){const T={mp3:'audio/mpeg',m4a:'audio/mp4',wav:'audio/wav',ogg:'audio/ogg',opus:'audio/ogg',webm:'audio/webm',aac:'audio/aac'};await saveAudio(file.type?file:new Blob([file],{type:T[ext]||'audio/mpeg'}),meta);ctx.ok++;return}
   if(IMG.test(ext)){let s;try{s=await shrink(file)}catch{throw new Error('this image format cannot be read, save it as JPG')}
-    const n=put('notes',{...meta,kind:'image',asset:await upload(s,name),html:''});if(!n)throw new Error('your data is still loading');ctx.scans.push({n,src:s});ctx.ok++;return}
+    const pic=await upload(s,name);if(cap.assets&&!pic)throw new Error(upload.err);const n=put('notes',{...meta,kind:'image',asset:pic,html:''});if(!n)throw new Error('your data is still loading');ctx.scans.push({n,src:s});ctx.ok++;return}
   let html='';
   if(ext==='pdf'){const fast=cap.assets&&(!ctx.light||file.size<=8e6),up=fast?bg(file.type==='application/pdf'?file:new Blob([file],{type:'application/pdf'})):null;let doc;
     try{doc=await openPdf(new Uint8Array(await file.arrayBuffer()))}catch(e){if(up&&!ctx.stop){early=up;return storeOnly('saved as a file. Its text could not be read')}drop1(up);throw e}try{
