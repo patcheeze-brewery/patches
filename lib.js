@@ -20,12 +20,12 @@ function busy(msg,cancel){const b=$('#busy');b.hidden=!msg;if(!msg)return;b.inne
 const COLS=['blocks','notes','brews','tasks','events','patients','visits','logs','facts','journal','stats','prefs','pins','drugs','terms','atlas','pet'];
 const seen=new WeakMap(),S={},fresh={};COLS.forEach(c=>S[c]=new Map());
 const all=c=>[...S[c].values()],one=(c,i)=>S[c].get(i);
-let cap={},base=null,mode='load',pend=0,onData=()=>{};
+let cap={},base=null,mode='load',pend=0,onData=()=>{},onUp=()=>{};
 const use=n=>{try{return window.claude?.use?Promise.resolve(claude.use(n)).catch(()=>null):Promise.resolve(null)}catch{return Promise.resolve(null)}};
 function sync(){const s=$('#sync');if(!s)return;const[a,b]=mode==='load'?['wait','Connecting']:mode==='off'?['off','Not saved']:mode==='slow'?['wait','Weak signal']:pend?['wait','Saving...']:({auth:['off','Reconnect Google'],offline:['wait','Offline, kept here'],problem:['off','Not uploaded'],up:['wait','Uploading']})[Cloud.state()]||['','Synced'];s.className=a;s.innerHTML='<i></i>'+b}
 async function connect(){
   sync();
-  for(const n of['mcp','sample','assets','downloads','dictation','tts','desktop'])use(n).then(v=>{cap[n]=v;onData()});
+  for(const n of['mcp','sample','assets','downloads','dictation','tts','desktop'])use(n).then(v=>{cap[n]=v;if(n==='assets'&&v){v.settle=settle;v.owned=ownedUp;v.onup=()=>onUp()}onData()});
   const[db,user]=await Promise.all([use('db'),use('user')]);const id=user&&await user.id().catch(()=>null);
   if(!db||!id){mode='off';COLS.forEach(c=>fresh[c]=true);sync();onData();return}
   base=db.doc('data/users/'+id+'/lists');
@@ -121,7 +121,16 @@ async function loadAudio(a){if(a.asset)return URL.createObjectURL(new Blob([awai
   const b=atob(s),u=new Uint8Array(b.length);for(let i=0;i<b.length;i++)u[i]=b.charCodeAt(i);return URL.createObjectURL(new Blob([u],{type:a.type}))}
 const dropAudio=a=>{if(a.asset)cap.assets.delete(a.asset).catch(()=>{});else if(base)for(let i=0;i<a.n;i++)write('audio',a.id+'-'+i,()=>ref('audio',a.id+'-'+i).delete())};
 async function shrink(blob,max=1600){const u=URL.createObjectURL(blob);try{const im=new Image();im.src=u;await im.decode();const k=Math.min(1,max/Math.max(im.width,im.height)),c=document.createElement('canvas');c.width=im.width*k;c.height=im.height*k;const g=c.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,c.width,c.height);g.drawImage(im,0,0,c.width,c.height);return await new Promise(r=>c.toBlob(r,'image/jpeg',.82))}finally{URL.revokeObjectURL(u)}}
-async function upload(blob,name,onp){if(!cap.assets)return null;const f=onp||(p=>busy(`Uploading ${name||'file'} to Google Drive: ${Math.round(p*100)}%`));for(let i=0,t0=Date.now();;i++)try{return(await cap.assets.upload(blob,name,f)).id}catch(e){if(i<3&&/rate_limited|store_unavailable/.test(e.code)||i<2&&Date.now()-t0<20000&&/^(drive|offline)$/.test(e.code)){await nap(1500*2**i);continue}upload.err=e.message||'upload failed';return null}}
+/* upload masuk antrean dan jalan di belakang (cloud.js). Hasilnya alamat sementara "up:...", diganti id Drive oleh settle */
+async function upload(blob,name){if(!cap.assets)return null;try{return await cap.assets.queue(blob,name)}catch(e){upload.err=e.message||'upload failed';return null}}
+const isUp=r=>typeof r==='string'&&r.startsWith('up:'),miss=r=>!r||isUp(r)&&!cap.assets?.pending(r);
+const usesUp=r=>({notes:all('notes').filter(n=>n.asset===r||n.file===r||n.audio?.asset===r||n.parts?.some(p=>p.id===r)),patients:all('patients').filter(p=>p.files?.some(f=>f.asset===r)),atlas:all('atlas').filter(a=>a.asset===r)});
+const ownedUp=r=>mode!=='on'?null:Object.values(usesUp(r)).some(a=>a.length);
+function settle(r,id){if(mode!=='on')return null;const u=usesUp(r),w=[];
+  for(const n of u.notes)w.push(patch('notes',n.id,{...(n.asset===r?{asset:id||null}:{}),...(n.file===r?{file:id||null,url:id?driveUrl(id):''}:{}),...(n.audio?.asset===r?{audio:id?{...n.audio,asset:id}:null}:{}),...(n.parts?.some(p=>p.id===r)?{parts:id?n.parts.map(p=>p.id===r?{...p,id}:p):null}:{})}));
+  for(const p of u.patients)w.push(patch('patients',p.id,{files:id?p.files.map(f=>f.asset===r?{...f,asset:id}:f):p.files.filter(f=>f.asset!==r)}));
+  for(const a of u.atlas)w.push(patch('atlas',a.id,{asset:id||''}));
+  return w.length?Promise.all(w).then(x=>x.every(v=>v!==false)):null}
 async function saveText(meta,html){ // dokumen maksimal 256 KB, jadi teks panjang dipecah
   if(html.length<110000&&new Blob([html]).size<220000)return[await addNote(meta,{html})];
   const t=plain(html),L=70000,n=Math.ceil(t.length/L),o=[];for(let i=0;i<n;i++)o.push(await addNote({...meta,asset:i?null:meta.asset||null,parts:i?null:meta.parts||null,title:`${meta.title} (${i+1}/${n})`,created:meta.created+i},{html:paras(t.slice(i*L,(i+1)*L))}));return o}
@@ -145,7 +154,7 @@ async function compact(doc,say){const parts=[];let ps=[],z=0;const end=async()=>
   try{for(let i=1;i<=doc.numPages;i++){say(i,doc.numPages);const p=await pageJpg(doc,i,1800,.72);p.b=new Uint8Array(await p.blob.arrayBuffer());p.blob=null;ps.push(p);z+=p.b.length;if(z>26e6)await end()}if(ps.length)await end();return parts}
   catch(e){parts.forEach(p=>cap.assets.delete(p.id).catch(()=>{}));throw e}}
 const blobOf=id=>cap.assets.blob(id);
-const driveUrl=id=>`https://drive.google.com/file/d/${id}/view`;
+const driveUrl=id=>isUp(id)?'':`https://drive.google.com/file/d/${id}/view`;
 /* PDF besar dibuka per potongan, jadi nggak perlu diunduh semua */
 async function openAsset(id,size){if(size>12e6&&!await cap.assets.cached(id))try{await pdfReady();return await new Promise((ok,no)=>{const t=new pdfjsLib.PDFDataRangeTransport(size,null);t.requestDataRange=(a,z)=>cap.assets.range(id,a,z).then(b=>t.onDataRange(a,b),no);
   pdfjsLib.getDocument({range:t,length:size,rangeChunkSize:524288,disableAutoFetch:true,disableStream:true,isEvalSupported:false,...(pdfW?{worker:pdfW}:{})}).promise.then(ok,no)})}catch(e){if(/auth|offline/.test(e.code))throw e}
@@ -179,7 +188,7 @@ async function importFile(file,ctx,depth=0){
     if(!put('notes',{...meta,...(ext==='pdf'?{asset:id}:{file:id,url:driveUrl(id)}),html:''})){drop1(early);throw new Error('your data is still loading')}ctx.ok++;if(why)(ctx.info||ctx.bad).push(name+': '+why)};
   if(file.size>BIGF&&cap.assets?.list){let q;try{q=(await cap.assets.list()).usage}catch{}if(q?.maxBytes&&file.size>q.maxBytes-q.bytes)throw new Error(`not enough space in your Google Drive (${((q.maxBytes-q.bytes)/1e9).toFixed(1)} GB free)`)}
   const same=n=>n.size===file.size&&n.ext===ext&&(n.title===title||n.title.startsWith(title+' (')||n.title.startsWith(title+': '));
-  const bare=all('notes').filter(n=>n.kind==='file'&&!n.asset&&!n.parts&&!n.file&&same(n)&&!all('notes').some(x=>x.block===n.block&&(x.asset||x.parts||x.file)&&same(x))).sort((a,b)=>a.title.localeCompare(b.title,undefined,{numeric:true}))[0];
+  const bare=all('notes').filter(n=>/^(file|sheet)$/.test(n.kind)&&miss(n.asset)&&!n.parts&&miss(n.file)&&same(n)&&!all('notes').some(x=>x.block===n.block&&(!miss(x.asset)||x.parts||!miss(x.file))&&same(x))).sort((a,b)=>a.title.localeCompare(b.title,undefined,{numeric:true}))[0];
   if(bare&&cap.assets){const id=await upload(file,name);if(!id)throw new Error(upload.err);await patch('notes',bare.id,ext==='pdf'?{asset:id}:{file:id,url:driveUrl(id)});ctx.back=(ctx.back||0)+1;ctx.ok++;return}
   const keep=async()=>{if(!cap.assets)return;const id=await startUp();if(id){meta.file=id;meta.url=driveUrl(id)}else ctx.bad.push(name+': text saved, but not the file ('+upload.err+')')};
   if(all('notes').some(n=>n.size===file.size&&n.ext===ext&&n.block===meta.block&&(n.part||'')===meta.part&&(n.title===title||n.title.startsWith(title+' (')||n.title.startsWith(title+': '))))throw new Error('already imported');

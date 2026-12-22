@@ -87,7 +87,7 @@ function pull(all){return pulling=pulling||(async()=>{const whole=all||!last||Da
     if(whole)full=Date.now();last=fs.reduce((a,f)=>f.modifiedTime>a?f.modifiedTime:a,last);await kv('readwrite',st=>{st.put({last,full},'mark');return st.put(idx,'idx')});ch.forEach(emit);problem='';return ch.size})().catch(e=>{if(e.code!=='auth'&&e.code!=='offline')problem=e.message;throw e}).finally(()=>{pulling=null;status()})}
 
 /* ---------- status dan layar masuk ---------- */
-const state=()=>!navigator.onLine?'offline':!live()?'auth':problem?'problem':out.size||dirty.size||pushing?'up':'ok';
+const state=()=>!navigator.onLine?'offline':!live()?'auth':problem?'problem':out.size||dirty.size||pushing||[...JOBS.values()].some(j=>!j.err)?'up':'ok';
 const status=()=>{if(typeof sync==='function')try{sync()}catch{}};
 function gate(){if(document.getElementById('gate'))return;const e=document.createElement('div');e.id='gate';e.innerHTML=`<section class="p"><h1>Patches' Brewery</h1><p>Your notes, files and calendar are kept in your own Google Drive, in a folder called "Patches' Brewery".</p><p class="soft">The app can only open files it saved itself. It cannot see the rest of your Drive.</p><p role="alert" id="gnote"></p><div>${CID?'<button class="go" id="gin">Sign in with Google</button>':'<p><b>Setup is not finished.</b> The Google client ID still has to go into config.js.</p>'}</div></section>`;
   document.body.append(e);e.querySelector('#gnote').textContent=note;const b=e.querySelector('#gin');if(b)b.onclick=()=>login('select_account')}
@@ -105,33 +105,77 @@ const begin=()=>begun=begun||(async()=>{
   const go=()=>{if(ready)return;ready=true;Object.keys(subs).forEach(emit);later(500)};
   if(last)go();
   const first=async()=>{try{await pull();go()}catch(e){if(!ready){status();if(e.code!=='auth')setTimeout(first,5000)}}};first();
-  const tick=()=>{if(document.hidden||!ready)return;if(quiet()&&document.body.dataset.v&&!document.querySelector('dialog[open],#view')&&!/INPUT|TEXTAREA/.test(document.activeElement?.tagName)){ss.set('quiet',Date.now());return login('none')}if(live()&&navigator.onLine){pull().catch(()=>{});if(out.size||dirty.size)push().catch(()=>{})}status()};
+  const tick=()=>{if(document.hidden||!ready)return;if(quiet()&&![...JOBS.values()].some(j=>j.vol&&!j.done||j.keeping)&&document.body.dataset.v&&!document.querySelector('dialog[open],#view')&&!/INPUT|TEXTAREA/.test(document.activeElement?.tagName)){ss.set('quiet',Date.now());return login('none')}if(live()&&navigator.onLine){pull().catch(()=>{});if(out.size||dirty.size)push().catch(()=>{})}status()};
   setInterval(tick,30000);document.addEventListener('visibilitychange',()=>{if(document.hidden)push().catch(()=>{});else tick()});addEventListener('online',tick);addEventListener('offline',status);
   return true})();
-async function wipe(){await kv('readwrite',s=>s.clear());try{for(const k of await caches.keys())if(k==='pb-files')await caches.delete(k)}catch{}await new Promise(ok=>{const r=indexedDB.deleteDatabase('patches');r.onsuccess=r.onerror=r.onblocked=ok})}
-async function signOut(){if((out.size||dirty.size)&&!confirm('Some changes have not reached Google Drive yet and will be lost. Sign out anyway?'))return;await wipe();for(const k of['tok','in','mail','ai','model'])ls.set(k,null);location.replace(HOME)}
+async function wipe(){for(const j of [...JOBS.values()])await forget(j);await ut(['m','b'],'readwrite',(m,b)=>{m.clear();return b.clear()}).catch(()=>{});await kv('readwrite',s=>s.clear());try{for(const k of await caches.keys())if(k==='pb-files')await caches.delete(k)}catch{}await new Promise(ok=>{const r=indexedDB.deleteDatabase('patches');r.onsuccess=r.onerror=r.onblocked=ok})}
+async function signOut(){if((out.size||dirty.size||JOBS.size)&&!confirm('Some changes or files have not reached Google Drive yet and will be lost. Sign out anyway?'))return;await wipe();for(const k of['tok','in','mail','ai','model'])ls.set(k,null);location.replace(HOME)}
 
 /* ---------- file asli ---------- */
 const MB=1024*1024;
-/* satu potongan lewat XHR supaya persennya jalan terus, bukan loncat per potongan */
-const putPart=(u,part,range,onp)=>new Promise(ok=>{const x=new XMLHttpRequest();x.open('PUT',u);x.setRequestHeader('Content-Range',range);x.upload.onprogress=e=>onp?.(e.loaded);
-  x.onload=()=>ok({status:x.status,range:x.getResponseHeader('Range')||'',json:()=>JSON.parse(x.responseText||'{}')});x.onerror=x.ontimeout=()=>ok(null);x.timeout=600000;x.send(part)});
+/* satu potongan lewat XHR supaya persennya jalan terus. Putus kalau 90 detik nggak ada gerakan */
+const putPart=(u,part,range,onp,job={})=>new Promise(ok=>{const x=new XMLHttpRequest();let t;const end=v=>{clearTimeout(t);job.x=null;ok(v)},alive=()=>{clearTimeout(t);t=setTimeout(()=>{x.abort();end(null)},90000)};
+  x.open('PUT',u);x.setRequestHeader('Content-Range',range);x.upload.onprogress=e=>{alive();onp?.(e.loaded)};
+  x.onload=()=>end({status:x.status,range:x.getResponseHeader('Range')||'',json:()=>JSON.parse(x.responseText||'{}')});x.onerror=x.onabort=()=>end(null);job.x=x;alive();x.send(part)});
+/* tidur sebentar, tapi langsung bangun begitu app dibuka lagi atau internet balik */
+const wakers=new Set(),lull=ms=>new Promise(r=>{const f=()=>{clearTimeout(t);wakers.delete(f);r()},t=setTimeout(f,ms);wakers.add(f)}),nudge=()=>[...wakers].forEach(f=>f());
+async function openUp(blob,name){const type=blob.type||'application/octet-stream',go=async()=>api(UP+'?uploadType=resumable&fields=id',{method:'POST',headers:{'Content-Type':'application/json; charset=UTF-8','X-Upload-Content-Type':type,'X-Upload-Content-Length':String(blob.size)},body:JSON.stringify({name:name||'File '+new Date().toISOString().slice(0,16).replace('T',' '),parents:[(await places()).files],appProperties:{pb:'f'}})});
+  let r;try{r=await go()}catch(e){if(e.code!=='missing')throw e;dirs=null;await kdel('dirs');r=await go()}const u=r.headers.get('Location');if(!u)throw fail('drive','Google Drive did not start the upload.');return u}
+/* job.u = alamat sesi upload (berlaku sekitar seminggu, tanpa login). Google yang ingat sudah sampai byte ke berapa */
+async function send(blob,job,onp){
+  const size=blob.size,at=x=>{const g=/-(\d+)$/.exec(x.range);return g?+g[1]+1:null},chk=()=>{if(job.stop)throw fail('cancelled','Cancelled.')};let a=0,ch=16*MB,bad=0,stall=0,fresh=0,ask=!!job.u;
+  for(;;){chk();
+    if(!job.u){if(++fresh>4)throw fail('drive','Google Drive keeps closing this upload.');job.u=await openUp(blob,job.name);await job.save?.();a=0;ask=false}
+    const z=Math.min(size,a+ch),t0=Date.now(),x=ask?await putPart(job.u,new Blob([]),`bytes */${size}`,null,job):await putPart(job.u,blob.slice(a,z),size?`bytes ${a}-${z-1}/${size}`:'bytes */0',l=>onp?.(Math.min(1,(a+l)/size)),job);chk();
+    if(x&&(x.status===200||x.status===201)){onp?.(1);const id=x.json().id;remember(id,blob);return id}
+    if(x?.status===308){const was=a,p=at(x);if(ask){a=p??a;ask=false;bad=0;onp?.(a/size);continue}a=p??z;if(a>was)stall=0;else if(++stall>6)throw fail('drive','The upload got stuck.');if(a>was&&Date.now()-t0<8000&&ch<128*MB)ch*=2;bad=0;onp?.(a/size);continue}
+    if(x&&(x.status===404||x.status===410)){job.u=null;continue}
+    if(x&&x.status===403)throw fail('quota_exceeded','Google Drive refused the file. It may be full.');
+    if(x&&x.status<500&&x.status!==429){job.u=null;if(fresh>3)throw fail('drive','Google Drive refused the file ('+x.status+').');continue}
+    ch=Math.max(8*MB,ch/2);ask=true;await lull(Math.min(60000,1000*2**++bad))}}
+
+/* ---------- antrean upload: disimpan di device, jalan di belakang, lanjut sendiri setelah app dibuka lagi ---------- */
+let udb;const uopen=()=>udb=udb||new Promise((ok,no)=>{const r=indexedDB.open('patches-up',1);r.onupgradeneeded=()=>{r.result.createObjectStore('m');r.result.createObjectStore('b')};r.onsuccess=()=>ok(r.result);r.onerror=()=>{udb=null;no(fail('storage','No storage'))}});
+const ut=async(st,m,f)=>{const d=await uopen();return new Promise((ok,no)=>{const t=d.transaction(st,m),q=f(...st.map(s=>t.objectStore(s)));t.oncomplete=()=>ok(q?.result);t.onerror=t.onabort=()=>no(t.error||fail('storage','No storage'))})};
+const JOBS=new Map(),PRE='up:',qid=r=>String(r||'').startsWith(PRE)?r.slice(3):'';
+/* satu file cuma dikerjakan satu tab */
+const hold=(id,o={})=>!navigator.locks?Promise.resolve(()=>{}):new Promise(ok=>{navigator.locks.request('pb-up-'+id,o,l=>l?new Promise(r=>ok(r)):ok(null)).catch(()=>ok(()=>{}))});
+const saveJob=j=>j.vol||j.gone?Promise.resolve():ut(['m'],'readwrite',s=>s.put({id:j.id,name:j.name,size:j.size,t:j.t,u:j.u||'',done:j.done||''},j.id)).catch(()=>{});
+const tell=()=>{status();try{assets.onup?.()}catch{}};
+async function forget(j){j.gone=1;j.stop=1;j.x?.abort();JOBS.delete(j.id);await j.kept?.catch(()=>{});await ut(['m','b'],'readwrite',(m,b)=>{m.delete(j.id);return b.delete(j.id)}).catch(()=>{});j.free?.();j.fin?.();tell()}
+const mkJob=o=>{const j={p:0,...o};j.end=new Promise(r=>j.fin=r);j.save=()=>saveJob(j);JOBS.set(j.id,j);return j};
+async function link(j){if(!j.done||j.lk||j.gone)return;j.lk=1;try{const p=assets.settle?.(PRE+j.id,j.done);if(p&&await p)await forget(j)}finally{j.lk=0}}
+async function run(j){j.run=1;j.err='';tell();try{
+    const blob=j.blob||await ut(['b'],'readonly',b=>b.get(j.id));if(!blob){assets.settle?.(PRE+j.id,'');return void await forget(j)}
+    j.done=await send(blob,j,p=>{j.p=p;tell()});j.p=1;j.blob=null;await j.kept?.catch(()=>{});await j.save();await ut(['b'],'readwrite',b=>b.delete(j.id)).catch(()=>{});j.fin();await link(j)}
+  catch(e){if(!j.gone){if(/^(auth|offline)$/.test(e.code)||!navigator.onLine)j.next=Date.now()+4000;else if(e.name==='NotReadableError'||e.name==='NotFoundError')j.err='The file moved or changed. Import it again.';else j.err=e.message||'The upload failed.'}}
+  finally{j.run=0;tell();awake();pump()}}
+function pump(){if(!ready||!live()||!navigator.onLine)return;const now=Date.now(),L=[...JOBS.values()];let n=L.filter(j=>j.run).length;
+  for(const j of L.filter(j=>!j.run&&!j.done&&!j.err&&!j.gone&&(j.next||0)<=now).sort((a,b)=>a.size-b.size)){if(n>=2)break;n++;run(j)}awake()}
+/* file dari sesi sebelumnya atau tab yang sudah ditutup */
+let adopting=0;async function adopt(){if(adopting||!ready)return;adopting=1;try{for(const m of await ut(['m'],'readonly',s=>s.getAll())){if(JOBS.has(m.id))continue;const own=assets.owned?.(PRE+m.id);if(own==null)break;const free=await hold(m.id,{ifAvailable:true});if(!free)continue;
+    if(JOBS.has(m.id)||!await ut(['m'],'readonly',s=>s.get(m.id))){free();continue}const j=mkJob({...m,free});if(!own){if(j.done&&live())await trash(j.done).catch(()=>{});await forget(j)}}}catch{}finally{adopting=0}tell();pump()}
+/* layar jangan mati sendiri selama ada upload: layar mati = app dibekukan */
+let wl=null,wlp=0;async function awake(){const want=!document.hidden&&[...JOBS.values()].some(j=>j.run);if(want&&!wl&&!wlp&&navigator.wakeLock){wlp=1;try{wl=await navigator.wakeLock.request('screen');wl.addEventListener('release',()=>wl=null)}catch{}wlp=0}else if(!want&&wl){wl.release().catch(()=>{});wl=null}}
+let beat=0;setInterval(()=>{if(!ready)return;for(const j of JOBS.values())if(j.done)link(j);if(beat++%8===0)adopt();else pump()},4000);
+document.addEventListener('visibilitychange',()=>{awake();if(!document.hidden){nudge();adopt()}});addEventListener('online',()=>{for(const j of JOBS.values())j.next=0;nudge();pump()});
+addEventListener('beforeunload',e=>{if([...JOBS.values()].some(j=>j.vol&&!j.done||j.keeping))e.preventDefault()});
 const assets={
-  /* potongan mulai 16 MB, membesar sampai 128 MB kalau internetnya kencang: makin sedikit jeda antar potongan */
-  async upload(blob,name,onp=assets.onp){
-    const type=blob.type||'application/octet-stream',go=async()=>api(UP+'?uploadType=resumable&fields=id',{method:'POST',headers:{'Content-Type':'application/json; charset=UTF-8','X-Upload-Content-Type':type,'X-Upload-Content-Length':String(blob.size)},body:JSON.stringify({name:name||'File '+new Date().toISOString().slice(0,16).replace('T',' '),parents:[(await places()).files],appProperties:{pb:'f'}})});
-    let r;try{r=await go()}catch(e){if(e.code!=='missing')throw e;dirs=null;await kdel('dirs');r=await go()}const u=r.headers.get('Location');if(!u)throw fail('drive','Google Drive did not start the upload.');
-    for(let a=0,bad=0,stall=0,ch=16*MB;;){const z=Math.min(blob.size,a+ch),t0=Date.now(),x=await putPart(u,blob.slice(a,z),blob.size?`bytes ${a}-${z-1}/${blob.size}`:'bytes */0',l=>onp?.(Math.min(1,(a+l)/blob.size)));
-      if(x&&(x.status===200||x.status===201)){onp?.(1);const id=x.json().id;remember(id,blob);return{id}}
-      if(x?.status===308){const g=/-(\d+)$/.exec(x.range);const was=a;a=g?+g[1]+1:z;if(a>was)stall=0;else if(++stall>6)throw fail('drive','The upload stopped. Check your internet and import it again.');if(a>was&&Date.now()-t0<8000&&ch<128*MB)ch*=2;bad=0;onp?.(a/blob.size);continue}
-      if(x?.status===404||x?.status===410)throw fail('drive','The upload expired. Import the file again.');
-      if(++bad>6||x&&x.status<500&&x.status!==429)throw fail(x?.status===403?'quota_exceeded':'drive',x?.status===403?'Google Drive refused the file. It may be full.':'The upload stopped. Check your internet and import it again.');
-      ch=Math.max(8*MB,ch/2);await wait(1000*2**bad);const q=await putPart(u,new Blob([]),`bytes */${blob.size}`);if(q?.status===308){const g=/-(\d+)$/.exec(q.range);if(g)a=+g[1]+1}else if(q&&(q.status===200||q.status===201)){const id=q.json().id;return{id}}}},
-  async blob(id){try{const c=await caches.open('pb-files'),r=await c.match('/pb/'+id);if(r)return r.blob()}catch{}const b=await(await api(`files/${id}?alt=media`)).blob();remember(id,b);return b},
+  /* balikin alamat sementara "up:..." yang langsung bisa dibuka di device ini; diganti id Drive begitu selesai */
+  async queue(blob,name){const id=crypto.randomUUID(),j=mkJob({id,name:name||'',size:blob.size,t:Date.now(),blob});j.free=await hold(id);
+    let room=true;try{const e=await navigator.storage.estimate();room=blob.size<(e.quota-e.usage)*.8}catch{}
+    if(room){j.keeping=1;j.kept=ut(['m','b'],'readwrite',(m,b)=>{b.put(blob,id);return m.put({id,name:j.name,size:j.size,t:j.t,u:j.u||'',done:''},id)}).then(()=>{if(!j.gone&&!j.run)j.blob=null;return saveJob(j)},()=>{j.vol=1}).finally(()=>{j.keeping=0});if(blob.size<150e6)await j.kept}else j.vol=1;
+    tell();pump();if(j.vol&&[...JOBS.values()].some(o=>o!==j&&o.vol&&!o.done))await j.end;return PRE+id},
+  jobs:()=>[...JOBS.values()].filter(j=>!j.done).map(j=>({id:j.id,name:j.name,size:j.size,p:j.p,run:!!j.run,err:j.err||'',vol:!!j.vol})),
+  pending:r=>JOBS.has(qid(r)),kick(){for(const j of JOBS.values())link(j);pump()},
+  retry(id){const j=JOBS.get(id);if(j){j.err='';j.next=0;pump();tell()}},
+  async cancel(id){const j=JOBS.get(id);if(!j)return;assets.settle?.(PRE+id,'');await forget(j)},
+  async blob(id){const q=qid(id);if(q){const b=JOBS.get(q)?.blob||await ut(['b'],'readonly',s=>s.get(q)).catch(()=>null);if(b)return b;if(JOBS.get(q)?.done)return assets.blob(JOBS.get(q).done);throw fail('waiting','This file is still uploading from another device. If it never arrives, import it again.')}
+    try{const c=await caches.open('pb-files'),r=await c.match('/pb/'+id);if(r)return r.blob()}catch{}const b=await(await api(`files/${id}?alt=media`)).blob();remember(id,b);return b},
   async range(id,a,z){const r=await api(`files/${id}?alt=media`,{headers:{Range:`bytes=${a}-${z-1}`}}),b=new Uint8Array(await r.arrayBuffer());return r.status===206||b.length===z-a?b:b.slice(a,z)},
-  cached:async id=>{try{return!!await(await caches.open('pb-files')).match('/pb/'+id)}catch{return false}},
+  cached:async id=>{if(qid(id))return true;try{return!!await(await caches.open('pb-files')).match('/pb/'+id)}catch{return false}},
   async list(){const q=(await(await api('about?fields=storageQuota')).json()).storageQuota||{};return{usage:{bytes:+q.usage||0,maxBytes:+q.limit||0}}},
-  delete:id=>trash(id)};
+  async delete(id){const q=qid(id);if(!q)return trash(id);const j=JOBS.get(q);if(!j)return;const d=j.done;await forget(j);if(d)await trash(d)}};
 async function remember(id,b){if(b.size>40e6)return;try{const c=await caches.open('pb-files');await c.put('/pb/'+id,new Response(b));const k=await c.keys();for(const x of k.slice(0,Math.max(0,k.length-60)))await c.delete(x)}catch{}}
 
 /* ---------- AI: kunci sendiri, atau salin-tempel ---------- */
