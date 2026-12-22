@@ -1,7 +1,7 @@
 // Pixel sprites (left half only, mirrored to the right), daily quotes, and the block-built dental clinic behind the app.
-const PAL={k:'#1b1b1b',w:'#ffffff',g:'#5fb548',G:'#2f7a3b',b:'#9c6b41',B:'#5b3720',y:'#f7c948',r:'#d8345f',s:'#9aa7b4',c:'#4aedd9',C:'#1f9c94',p:'#f3a6b8',v:'#8b5fbf',o:'#e98a2e'};
+const PAL={k:'#1b1b1b',w:'#ffffff',g:'#5fb548',G:'#2f7a3b',b:'#9c6b41',B:'#5b3720',y:'#f7c948',r:'#d8345f',s:'#9aa7b4',c:'#4aedd9',C:'#1f9c94',p:'#f3a6b8',v:'#8b5fbf',o:'#e98a2e',e:'#cdd6dc'};
 const ART={
-logo:'.....GGG/...GGggg/..GggggG/..GgGggg/.Ggggrgg/.GggggGg/..GGgggg/....GGbb/......bb/......bb/.BBBBBBB/.oobooob/.kkkkkkk/.oobooob/.kkkkkkk/..BBBBBB',
+logo:'..kkkk../.kwwwwk./kwwwwwwk/kwwcwwww/kwccwwww/kwwwwwww/kewwwwww/kewwwwww/.keewwww/.kewwwww/.kewwwkk/.keewk../..kewk../..keek../..kek.../...k....',
 beranda:'....../..kkkk/..kccc/..kcwc/..kccc/..kccc/..kkkk/.kCCCC/kCCCCC/kccCCC/kkkkkk/..kk..',
 blok:'....../CCCCC./CwwwwC/CwsswC/CwwwwC/CwsswC/CwwwwC/CwsswC/CwwwwC/CCCCCC/.BBBBB/......',
 main:'....../....../.kkkkk/kvvvvv/kvwvvv/kwwwvv/kvwvvv/kvvvvv/kvvkkk/kvvk../.kk.../......',
@@ -16,7 +16,8 @@ darah:'.....r/.....r/....rr/....rr/...rrr/..rrrr/..rwrr/..rwrr/..rrrr/...rrr/...
 obat:'....rr/...rrr/...rwr/...rrr/...rrr/...rrr/...www/...www/...wsw/...www/....ww/......',
 tulang:'..ww../.wwwww/.wwwww/..wwww/....ww/....ww/....ww/....ww/..wwww/.wwwww/.wwwww/..ww..',
 ramuan:'....kk/....ks/....ks/....ks/...kss/..kccc/..kcwc/.kcccc/.kcccw/kccccc/kkkkkk/......'};
-ART.gigi=ART.pasien;ART.buku=ART.blok;
+ART.gigi=ART.pasien;ART.buku=ART.blok;ART.ref=ART.obat;
+ART.pasien='BBBBBB/Bbbbbb/BrrByv/BrrByv/BrrByv/BbbbBb/Bbbbbb/BvyBrg/BvyBrg/BvyBrg/Bbbbbb/BBBBBB';
 const rows=n=>(ART[n]||ART.ramuan).split('/').map(r=>r+[...r].reverse().join(''));
 function px(n,size=24){
   const R=rows(n),w=R[0].length;let s='';

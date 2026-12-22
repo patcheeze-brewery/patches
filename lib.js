@@ -17,7 +17,7 @@ let tt;function toast(msg,act,fn,end){const t=$('#toast');clearTimeout(tt);if(t.
 function busy(msg,cancel){const b=$('#busy');b.hidden=!msg;if(!msg)return;b.innerHTML=px('ramuan',72)+'<div></div>';b.lastChild.textContent=msg;if(cancel){const c=document.createElement('button');c.textContent='Cancel';c.onclick=cancel;b.append(c)}}
 
 /* ---------- penyimpanan ---------- */
-const COLS=['blocks','notes','brews','tasks','events','patients','visits','logs','facts','journal','stats','prefs'];
+const COLS=['blocks','notes','brews','tasks','events','patients','visits','logs','facts','journal','stats','prefs','pins','drugs','terms','atlas'];
 const seen=new WeakMap(),S={},fresh={};COLS.forEach(c=>S[c]=new Map());
 const all=c=>[...S[c].values()],one=(c,i)=>S[c].get(i);
 let cap={},base=null,mode='load',pend=0,onData=()=>{};
