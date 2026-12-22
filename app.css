@@ -169,3 +169,6 @@ ol.steps{margin:0;padding-left:26px;display:grid;gap:6px}
 .lb{position:absolute;translate:16px -50%;background:#000d;color:#fff;padding:1px 6px;white-space:nowrap;font-size:16px;pointer-events:none;text-shadow:none}
 ol.lbl{margin:0;padding-left:30px;display:grid;gap:6px}
 @media(max-width:760px){.book{grid-template-columns:minmax(0,1fr);padding:6px}.leaf{padding:14px 12px}.leaf+.leaf{box-shadow:none}.shg{width:100%}.kv{grid-template-columns:minmax(0,1fr)}.kv dd{margin-bottom:6px}#sos{padding:6px 8px}.lib{padding:14px 10px 0;grid-template-columns:repeat(auto-fill,36px)}.spine{width:36px}}
+
+.txf{display:grid;gap:8px;background:#efe2c0;border:2px solid #b9a77f;padding:10px}.txf input,.txf textarea{background:#fffaf0;color:#2b2112;color-scheme:light;border-color:#8c7a55}.txf textarea{min-height:64px}.txf ::placeholder{color:#8c7a55}
+ol.txl{list-style:none;margin:0;padding:0 0 0 14px;border-left:4px solid #9c6b41;display:grid;gap:10px}ol.txl>li{position:relative;display:grid;gap:4px}ol.txl>li::before{content:'';position:absolute;left:-22px;top:4px;width:12px;height:12px;background:#9c6b41;border:2px solid #000}.txi{display:flex;gap:8px;align-items:flex-start;background:#e8dcbc;border:2px solid;border-color:#b9a77f #fff8e6 #fff8e6 #b9a77f;padding:6px 8px}.txi .m{flex:1;overflow-wrap:anywhere}
