@@ -1,5 +1,5 @@
 // Supaya app tetap kebuka waktu offline. File app: coba internet dulu. Pustaka CDN: simpan sekali.
-const V='pb-app-9',SHELL=['./','app.css','config.js','cloud.js','art.js','lib.js','app.js','pixel.otf','icon-192.png','manifest.webmanifest'];
+const V='pb-app-10',SHELL=['./','app.css','config.js','cloud.js','art.js','lib.js','app.js','pixel.otf','icon-192.png','manifest.webmanifest'];
 self.addEventListener('install',e=>e.waitUntil(caches.open(V).then(c=>c.addAll(SHELL)).then(()=>self.skipWaiting())));
 self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(k=>Promise.all(k.filter(x=>x.startsWith('pb-app-')&&x!==V).map(x=>caches.delete(x)))).then(()=>self.clients.claim())));
 self.addEventListener('fetch',e=>{const u=new URL(e.request.url);if(e.request.method!=='GET')return;
