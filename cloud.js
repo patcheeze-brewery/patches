@@ -109,7 +109,7 @@ const begin=()=>begun=begun||(async()=>{
   setInterval(tick,30000);document.addEventListener('visibilitychange',()=>{if(document.hidden)push().catch(()=>{});else tick()});addEventListener('online',tick);addEventListener('offline',status);
   return true})();
 async function wipe(){for(const j of [...JOBS.values()])await forget(j);await ut(['m','b'],'readwrite',(m,b)=>{m.clear();return b.clear()}).catch(()=>{});await kv('readwrite',s=>s.clear());try{for(const k of await caches.keys())if(k==='pb-files')await caches.delete(k)}catch{}await new Promise(ok=>{const r=indexedDB.deleteDatabase('patches');r.onsuccess=r.onerror=r.onblocked=ok})}
-async function signOut(){if((out.size||dirty.size||JOBS.size)&&!confirm('Some changes or files have not reached Google Drive yet and will be lost. Sign out anyway?'))return;await wipe();for(const k of['tok','in','mail','ai','model'])ls.set(k,null);try{localStorage.removeItem('pb-name')}catch{}location.replace(HOME)}
+async function signOut(){if((out.size||dirty.size||JOBS.size)&&!confirm('Some changes or files have not reached Google Drive yet and will be lost. Sign out anyway?'))return;await wipe();for(const k of['tok','in','mail','ai','gem','model'])ls.set(k,null);try{localStorage.removeItem('pb-name')}catch{}location.replace(HOME)}
 
 /* ---------- file asli ---------- */
 const MB=1024*1024;
@@ -179,19 +179,36 @@ const assets={
 async function remember(id,b){if(b.size>40e6)return;try{const c=await caches.open('pb-files');await c.put('/pb/'+id,new Response(b));const k=await c.keys();for(const x of k.slice(0,Math.max(0,k.length-60)))await c.delete(x)}catch{}}
 
 /* ---------- AI: kunci sendiri, atau salin-tempel ---------- */
-const MODELS=[['claude-opus-5-5','Claude Opus 5.5 (best)'],['claude-haiku-5-5','Claude Haiku 5.5 (cheapest)']];
-async function ask(prompt,{signal,images}={}){const key=ls.get('ai');if(!key){if(images?.length)throw fail('needs_key','Reading scans and photos needs a Claude API key. Add one in Options.');if(!signal)throw fail('needs_key','No key');return byHand(prompt,signal)}
-  const model=ls.get('model')||MODELS[0][0],opus=model.includes('opus'),content=[];for(const b of images||[]){const d=await new Promise((ok,no)=>{const r=new FileReader();r.onload=()=>ok(r.result.split(',')[1]);r.onerror=()=>no(r.error);r.readAsDataURL(b)});content.push({type:'image',source:{type:'base64',media_type:b.type||'image/jpeg',data:d}})}content.push({type:'text',text:prompt});
+const MODELS=[['gemini-3.8-flash','Gemini Flash (free)'],['gemini-3.5-flash-lite','Gemini Flash-Lite (free, simpler)'],['claude-opus-5-5','Claude Opus 5.5 (paid, best)'],['claude-haiku-5-5','Claude Haiku 5.5 (paid, cheapest)']];
+/* model yang dipilih menentukan layanannya; kalau kuncinya kosong, pakai layanan yang ada kuncinya */
+const isGem=m=>m.startsWith('gemini');
+function aiPick(){const g=ls.get('gem'),c=ls.get('ai'),m=ls.get('model')||MODELS[0][0];if(!g&&!c)return null;if(isGem(m)?g:c)return{key:isGem(m)?g:c,model:m};return g?{key:g,model:MODELS[0][0]}:{key:c,model:MODELS[3][0]}}
+const b64=b=>new Promise((ok,no)=>{const r=new FileReader();r.onload=()=>ok(r.result.split(',')[1]);r.onerror=()=>no(r.error);r.readAsDataURL(b)});
+async function askGem({key,model},prompt,{signal,images,json}){
+  const parts=[];for(const b of images||[])parts.push({inline_data:{mime_type:b.type||'image/jpeg',data:await b64(b)}});parts.push({text:prompt});
+  const order=[model,...MODELS.map(m=>m[0]).filter(m=>isGem(m)&&m!==model)];let last;
+  for(const m of order)for(let i=0;;i++){let r;try{r=await fetch('https://generativelanguage.googleapis.com/v1beta/models/'+m+':generateContent',{method:'POST',signal,headers:{'content-type':'application/json','x-goog-api-key':key},body:JSON.stringify({contents:[{role:'user',parts}],generationConfig:{maxOutputTokens:32000,...(json?{responseMimeType:'application/json'}:{})}})})}catch(e){if(e.name==='AbortError')throw e;throw fail('offline','The AI could not be reached. Check your internet.')}
+    const j=await r.json().catch(()=>({}));
+    if(r.ok){const c=j.candidates?.[0],text=(c?.content?.parts||[]).filter(x=>x.text&&!x.thought).map(x=>x.text).join(''),why=c?.finishReason;if(!text){if(why==='MAX_TOKENS')throw fail('ai','The answer got too long. Try picking fewer notes.');throw fail('refused','The AI declined to answer this one. Try other notes.')}return{text,truncated:why==='MAX_TOKENS'}}
+    const msg=j.error?.message||'',st=r.status;
+    if(st===401||st===403||/api.?key/i.test(msg))throw fail('ai','Your Gemini key was not accepted. If you just made it, wait a minute. Otherwise check it in Options.');
+    if(st>=500&&i<1){await wait(1500);continue}
+    last=st===429?fail('quota','The free Gemini limit is used up for now. Wait a minute, or try again tomorrow.'):fail('ai','The AI answered with an error ('+st+'). '+msg.slice(0,160));
+    if(st===429||st===404||st>=500)break;throw last}
+  throw last}
+async function ask(prompt,{signal,images,json}={}){const pk=aiPick();if(!pk){if(images?.length)throw fail('needs_key','Reading scans and photos needs an AI key. A Gemini key is free: add one in Options.');if(!signal)throw fail('needs_key','No key');return byHand(prompt,signal)}
+  if(isGem(pk.model))try{return await askGem(pk,prompt,{signal,images,json})}catch(e){if(e.code==='quota'&&signal&&!images?.length&&!signal.aborted)return byHand(prompt,signal,e.message+' You can still do it by hand:');throw e.code==='quota'?fail('ai',e.message):e}
+  const key=pk.key,model=pk.model,opus=model.includes('opus'),content=[];for(const b of images||[])content.push({type:'image',source:{type:'base64',media_type:b.type||'image/jpeg',data:await b64(b)}});content.push({type:'text',text:prompt});
   for(let i=0;;i++){let r;try{r=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',signal,headers:{'content-type':'application/json','x-api-key':key,'anthropic-version':'2026-10-21','anthropic-dangerous-direct-browser-access':'true',...(opus?{'anthropic-beta':'server-side-fallback-2026-07-01'}:{})},body:JSON.stringify({model,max_tokens:16000,output_config:{effort:'medium'},...(opus?{fallbacks:'default'}:{}),messages:[{role:'user',content}]})})}catch(e){if(e.name==='AbortError')throw e;throw fail('offline','The AI could not be reached. Check your internet.')}
     const j=await r.json().catch(()=>({}));if(r.ok){if(j.stop_reason==='refusal')throw fail('refused','The AI declined to answer this one. Try other notes.');return{text:(j.content||[]).filter(x=>x.type==='text').map(x=>x.text).join(''),truncated:j.stop_reason==='max_tokens'}}
     if((r.status===529||r.status>=500)&&i<2){await wait(1500*2**i);continue}
     const m=j.error?.message||'';throw fail('ai',r.status===401?'Your Claude API key was not accepted. Check it in Options.':/credit/i.test(m)?'Your Claude API account has no credit left.':r.status===429?'Too many AI requests right now. Wait a minute and try again.':'The AI answered with an error ('+r.status+'). '+m.slice(0,160))}}
-const byHand=(prompt,signal)=>new Promise((ok,no)=>{const d=document.createElement('dialog');d.innerHTML=`<form class="p" method="dialog"><h2>Brew with any AI app</h2><ol><li>Copy the request. It already contains your notes.</li><li>Paste it into Claude or another AI app and send it.</li><li>Copy the whole answer and paste it here.</li></ol><div><button type="button" class="go" data-k="copy">Copy the request</button></div><textarea aria-label="The AI answer" placeholder="Paste the answer here" style="min-height:140px"></textarea><p class="soft">To skip these steps, add a Claude API key in Options.</p><div class="row"><button type="button" class="go" data-k="ok">Use this answer</button><button type="button" data-k="no">Cancel</button></div></form>`;document.body.append(d);
+const byHand=(prompt,signal,note)=>new Promise((ok,no)=>{const d=document.createElement('dialog');d.innerHTML=`<form class="p" method="dialog"><h2>Brew with any AI app</h2>${note?`<p>${note}</p>`:''}<ol><li>Copy the request. It already contains your notes.</li><li>Paste it into Claude or another AI app and send it.</li><li>Copy the whole answer and paste it here.</li></ol><div><button type="button" class="go" data-k="copy">Copy the request</button></div><textarea aria-label="The AI answer" placeholder="Paste the answer here" style="min-height:140px"></textarea><p class="soft">To skip these steps, add a free Gemini key in Options.</p><div class="row"><button type="button" class="go" data-k="ok">Use this answer</button><button type="button" data-k="no">Cancel</button></div></form>`;document.body.append(d);
   const end=f=>{d.remove();f()},stop=()=>end(()=>no(fail('cancelled','Cancelled')));d.oncancel=e=>{e.preventDefault();stop()};signal?.addEventListener('abort',()=>d.isConnected&&stop());d.querySelector('form').onsubmit=e=>e.preventDefault();
   d.onclick=async e=>{const b=e.target.closest('[data-k]'),t=d.querySelector('textarea');if(!b)return;if(b.dataset.k==='copy'){try{await navigator.clipboard.writeText(prompt);b.textContent='Copied'}catch{t.value=prompt;t.select();b.textContent='Copy the selected text, then clear the box'}}else if(b.dataset.k==='no')stop();else if(t.value.trim())end(()=>ok({text:t.value.trim(),truncated:false}));else t.focus()};d.showModal()});
 const sample=(p,o)=>ask(p,o);
-sample.json=async(p,o)=>{const t=(await ask(p,o)).text,a=t.indexOf('{'),z=t.lastIndexOf('}');try{return JSON.parse(t.slice(a,z+1))}catch{throw fail('ai','The answer was not complete. Try again, or pick fewer notes.')}};
-sample.limits=async()=>({images:ls.get('ai')?20:0});
+sample.json=async(p,o)=>{const t=(await ask(p,{...o,json:1})).text,a=t.indexOf('{'),z=t.lastIndexOf('}');try{return JSON.parse(t.slice(a,z+1))}catch{throw fail('ai','The answer was not complete. Try again, or pick fewer notes.')}};
+sample.limits=async()=>({images:aiPick()?20:0});
 
 /* ---------- suara, dikte, unduhan ---------- */
 let spk=null;const tts=window.speechSynthesis?{speak:t=>new Promise((ok,no)=>{speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(t);u.lang=/\b(yang|dan|adalah|dengan|untuk|pada)\b/i.test(t)?'id-ID':'en-US';spk?.({code:'replaced'});spk=no;u.onend=()=>{if(spk===no)spk=null;ok()};u.onerror=()=>no({code:'failed'});speechSynthesis.speak(u)}),stop(){const s=spk;spk=null;speechSynthesis.cancel();s?.({code:'replaced'})}}:null;
@@ -202,4 +219,4 @@ const coll=c=>({doc:id=>docRef(c,id),onSnapshot(f){(subs[c]=subs[c]||[]).push(f)
 const db={doc:()=>({collection:coll})};
 window.claude={use:async n=>{if(n==='db'||n==='user'){await begin();return n==='db'?db:{id:async()=>'me'}}return{assets,sample,tts,dictation,downloads}[n]||null}};
 if('serviceWorker'in navigator&&window.isSecureContext&&!window.PB_TEST)navigator.serviceWorker.register('sw.js').catch(()=>{});
-return{state,login,loginUrl,signOut,push,pull,ls,MODELS,problem:()=>problem,live,_:{W,own,out,dirty}}})();
+return{state,login,loginUrl,signOut,push,pull,ls,MODELS,aiPick,problem:()=>problem,live,_:{W,own,out,dirty}}})();
