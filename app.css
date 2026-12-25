@@ -230,3 +230,10 @@ button.gr{background:#3a3a3a}button.gr.has{background:#17380e;color:#80ff20}.slo
 
 .hero h1{font-size:calc(clamp(40px,7.4vw,72px)*var(--k,1));max-width:min(92vw,760px);overflow-wrap:anywhere}#brand span:last-child{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere;padding:2px}@media(max-width:760px){.hero h1{font-size:max(28px,calc(48px*var(--k,1)));max-width:330px}}
 #logo{flex:none}#brand{max-width:min(46vw,420px)}#brand span:last-child{min-width:0}@media(max-width:760px){#brand{max-width:160px}}
+/* tanya catatan dan jurnal */
+.cite{display:inline-block;min-height:0;min-width:24px;padding:0 5px;margin:0 2px;font-size:12px;line-height:20px;vertical-align:2px}
+.qaq{white-space:pre-line;overflow-wrap:anywhere}.qa .ro{overflow-x:auto}.qa .ro>:first-child{margin-top:0}.qa .ro>:last-child{margin-bottom:0}
+.qas{display:grid;gap:4px;overflow-wrap:anywhere}.qas>div{display:flex;flex-wrap:wrap;gap:2px 8px;align-items:baseline}.qas .lk{text-align:start}
+form[data-s=ask],form[data-s=lit]{display:grid;gap:8px}#askq{min-height:84px;width:100%}.checks.askm{max-height:min(320px,45vh)}.checks.askm b{display:block;margin:8px 0 4px;color:var(--gold)}
+.litn{min-width:28px;text-align:end;flex:none}.list>li.hot{outline:3px solid var(--gold)}.list .m>a{color:var(--link)}.list .m details p{margin:6px 0 0}.list .m details summary{cursor:pointer;padding:4px 0}
+.litnote{background:var(--panel);border:2px solid #000;padding:10px 14px}

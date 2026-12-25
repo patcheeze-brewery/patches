@@ -109,7 +109,7 @@ const begin=()=>begun=begun||(async()=>{
   setInterval(tick,30000);document.addEventListener('visibilitychange',()=>{if(document.hidden)push().catch(()=>{});else tick()});addEventListener('online',tick);addEventListener('offline',status);
   return true})();
 async function wipe(){for(const j of [...JOBS.values()])await forget(j);await ut(['m','b'],'readwrite',(m,b)=>{m.clear();return b.clear()}).catch(()=>{});await kv('readwrite',s=>s.clear());try{for(const k of await caches.keys())if(k==='pb-files')await caches.delete(k)}catch{}await new Promise(ok=>{const r=indexedDB.deleteDatabase('patches');r.onsuccess=r.onerror=r.onblocked=ok})}
-async function signOut(){if((out.size||dirty.size||JOBS.size)&&!confirm('Some changes or files have not reached Google Drive yet and will be lost. Sign out anyway?'))return;await wipe();for(const k of['tok','in','mail','ai','gem','model'])ls.set(k,null);try{localStorage.removeItem('pb-name')}catch{}location.replace(HOME)}
+async function signOut(){if((out.size||dirty.size||JOBS.size)&&!confirm('Some changes or files have not reached Google Drive yet and will be lost. Sign out anyway?'))return;await wipe();for(const k of['tok','in','mail','ai','gem','model'])ls.set(k,null);try{localStorage.removeItem('pb-name');localStorage.removeItem('pb-ask')}catch{}location.replace(HOME)}
 
 /* ---------- file asli ---------- */
 const MB=1024*1024;
